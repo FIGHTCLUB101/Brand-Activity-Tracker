@@ -6,14 +6,6 @@
         "dashboard_output": "C:\\Users\\singh\\Desktop\\SCRAPE\\shelf_dashboard.html"
     },
 
-    "gmail": {
-        "sender_email": "YOUR_GMAIL@gmail.com",
-        "app_password": "YOUR_16_CHAR_APP_PASSWORD",
-        "recipients": [
-            "YOUR_GMAIL@gmail.com"
-        ]
-    },
-
     "alert_rules": {
         "price_change_threshold_inr": 20,
         "rank_change_threshold": 1,

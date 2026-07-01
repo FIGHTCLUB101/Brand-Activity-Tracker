@@ -28,11 +28,28 @@ from email.mime.text import MIMEText
 # ─────────────────────────────────────────────
 # Load config
 # ─────────────────────────────────────────────
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(SCRIPT_DIR, "config.json")
+def load_config(script_dir):
+    config_path = os.path.join(script_dir, "config.json")
+    secrets_path = os.path.join(script_dir, "config.secrets.json")
 
-with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-    cfg = json.load(f)
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+
+    if not os.path.exists(secrets_path):
+        raise FileNotFoundError(
+            f"Missing {secrets_path}. Copy config.secrets.example.json to "
+            "config.secrets.json and fill in your Gmail credentials."
+        )
+
+    with open(secrets_path, "r", encoding="utf-8") as f:
+        secrets = json.load(f)
+
+    cfg["gmail"] = secrets["gmail"]
+    return cfg
+
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+cfg = load_config(SCRIPT_DIR)
 
 SCRAPE_FOLDER       = cfg["paths"]["scrape_folder"]
 GOATLIFE_OUTPUT     = cfg["paths"]["goatlife_output"]

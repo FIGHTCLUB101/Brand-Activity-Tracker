@@ -1,1 +1,5 @@
 .worktrees/
+config.secrets.json
+*.log
+shelf_history/
+shelf_dashboard.html
