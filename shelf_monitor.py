@@ -130,8 +130,14 @@ def load_two_most_recent(history_folder):
 def extract_price(price_str):
     if pd.isna(price_str) or str(price_str) in ("N/A", "nan", ""):
         return None
-    m = re.search(r"(\d+)", str(price_str).replace(",", ""))
-    return int(m.group(1)) if m else None
+    m = re.search(r"(\d+(?:\.\d+)?)", str(price_str).replace(",", ""))
+    return float(m.group(1)) if m else None
+
+
+def format_price(value):
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.2f}"
 
 
 def build_shelf_snapshot(df):
@@ -397,8 +403,8 @@ def build_email_html(changes, summary, new_date, old_date):
             direction = "▼" if item["change"] < 0 else "▲"
             color = "#e53e3e" if item["change"] < 0 else "#38a169"
             html += f'<tr><td>{item["product"][:38]}</td>'
-            html += f'<td>₹{item["old_price"]}</td><td>₹{item["new_price"]}</td>'
-            html += f'<td style="color:{color};font-weight:bold">{direction}₹{abs(item["change"])}</td>'
+            html += f'<td>₹{format_price(item["old_price"])}</td><td>₹{format_price(item["new_price"])}</td>'
+            html += f'<td style="color:{color};font-weight:bold">{direction}₹{format_price(abs(item["change"]))}</td>'
             html += f'<td>{item["city"]}</td></tr>'
         html += '</table></div>'
 

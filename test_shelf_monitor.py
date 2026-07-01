@@ -85,6 +85,26 @@ def test_generate_dashboard_corrupt_file_logs_and_raises(tmp_path, caplog):
     assert "Failed to read history file" in caplog.text
 
 
+def test_extract_price_handles_decimal():
+    assert sm.extract_price("₹119.50") == 119.5
+
+
+def test_extract_price_handles_whole_number():
+    assert sm.extract_price("₹119") == 119.0
+
+
+def test_extract_price_handles_na():
+    assert sm.extract_price("N/A") is None
+
+
+def test_format_price_whole_number():
+    assert sm.format_price(119.0) == "119"
+
+
+def test_format_price_decimal():
+    assert sm.format_price(119.5) == "119.50"
+
+
 def test_detect_changes_matches_goat_keyword_case_insensitively():
     df_old = pd.DataFrame([
         {"City": "Mumbai", "Locality": "Bandra", "Rank": 1,
