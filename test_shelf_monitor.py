@@ -203,3 +203,19 @@ def test_rank_intrusion_still_detected_with_name_keying():
 
     assert len(changes["rank_intrusions"]) == 1
     assert changes["rank_intrusions"][0]["intruder"] == "Prustlr Discovery Protein Oats"
+
+
+def test_build_email_html_includes_rank_movement_section():
+    changes = {
+        "goat_displaced": [], "goat_displaced_localities": {},
+        "goat_recovered": [], "rank_intrusions": [], "rank_intrusion_localities": {},
+        "rank_moved": [{"city": "Mumbai", "locality": "Bandra", "product": "Prustlr Discovery Protein Oats",
+                        "old_rank": 5, "new_rank": 3, "is_goat": False}],
+        "new_competitors": [], "gone_competitors": [], "price_changes": [],
+    }
+
+    html = sm.build_email_html(changes, "2026-07-01", "2026-06-24")
+
+    assert "Rank Movement" in html
+    assert "Prustlr Discovery Protein Oats" in html
+    assert "5" in html and "3" in html

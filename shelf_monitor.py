@@ -258,48 +258,10 @@ def detect_changes(df_new, df_old):
     }
 
 
-def aggregate_changes(changes):
-    """Summarise raw changes into city-level counts for cleaner reporting."""
-    summary = {}
-
-    for item in changes["goat_displaced"]:
-        city = item["city"]
-        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
-        summary[city]["displaced"] += 1
-
-    for item in changes["rank_intrusions"]:
-        city = item["city"]
-        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
-        entry = f"{item['intruder'][:35]} at rank {item['rank']}"
-        if entry not in summary[city]["intrusions"]:
-            summary[city]["intrusions"].append(entry)
-
-    for item in changes["price_changes"]:
-        city = item["city"]
-        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
-        direction = "▼" if item["change"] < 0 else "▲"
-        entry = f"{item['product'][:30]} {direction}₹{abs(item['change'])} (₹{item['old_price']}→₹{item['new_price']})"
-        if entry not in summary[city]["price_drops"]:
-            summary[city]["price_drops"].append(entry)
-
-    # Deduplicate new competitors by name (not per locality)
-    seen_new = set()
-    for item in changes["new_competitors"]:
-        name = item["product"]
-        if name not in seen_new and GOAT_KEYWORD.lower() not in name.lower():
-            seen_new.add(name)
-            city = item["city"]
-            summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
-            if name not in summary[city]["new_brands"]:
-                summary[city]["new_brands"].append(name[:40])
-
-    return summary
-
-
 # ─────────────────────────────────────────────
 # STEP 4 — Gmail Alert
 # ─────────────────────────────────────────────
-def build_email_html(changes, summary, new_date, old_date):
+def build_email_html(changes, new_date, old_date):
     total_displaced = len(changes["goat_displaced"])
     total_intrusions = len(set(
         f"{x['city']}|{x['intruder']}" for x in changes["rank_intrusions"]
@@ -396,6 +358,21 @@ def build_email_html(changes, summary, new_date, old_date):
         for name, data in sorted(by_intruder.items(), key=lambda x: -x[1]["count"]):
             html += f'<div class="warn-item"><strong>{name}</strong><br>'
             html += f'{data["count"]} localities | Cities: {", ".join(sorted(data["cities"]))} | Ranks: {sorted(data["ranks"])}</div>'
+        html += '</div>'
+
+    # Rank movement (any product, any rank, above threshold)
+    if changes["rank_moved"]:
+        html += '<div class="section"><h2>📈 Rank Movement</h2>'
+        seen_moves = set()
+        for item in sorted(changes["rank_moved"], key=lambda x: -abs(x["new_rank"] - x["old_rank"])):
+            move_key = f"{item['product'][:35]}|{item['city']}"
+            if move_key in seen_moves:
+                continue
+            seen_moves.add(move_key)
+            direction = "▲" if item["new_rank"] < item["old_rank"] else "▼"
+            css_class = "info-item" if item["is_goat"] else "warn-item"
+            html += (f'<div class="{css_class}"><strong>{item["product"][:35]}</strong> '
+                      f'({item["city"]}) — rank {item["old_rank"]} {direction} {item["new_rank"]}</div>')
         html += '</div>'
 
     # Price changes
@@ -654,7 +631,6 @@ def main():
     if df_new is not None:
         logging.info("\n🔍 Detecting changes...")
         changes = detect_changes(df_new, df_old)
-        summary = aggregate_changes(changes)
 
         logging.info(f"  GOAT rank disruptions : {len(changes['goat_displaced'])}")
         logging.info(f"  Competitor intrusions : {len(changes['rank_intrusions'])}")
@@ -669,7 +645,7 @@ def main():
             subject = f"✅ GOAT Life Shelf Monitor — All Clear ({new_date})"
 
         logging.info(f"\n📧 Sending: {subject}")
-        html_body = build_email_html(changes, summary, new_date, old_date)
+        html_body = build_email_html(changes, new_date, old_date)
         send_gmail(subject, html_body)
 
     # 5. Dashboard
