@@ -301,3 +301,70 @@ def test_dashboard_rank1_card_counts_any_goat_sku(tmp_path):
     html = dashboard_path.read_text(encoding="utf-8")
     assert '<div class="num">2</div>' in html
     assert "GOAT Life SKU is #1 this week" in html
+
+
+def test_gone_competitors_tagged_with_is_goat():
+    df_old = pd.DataFrame([
+        _row("Mumbai", "Bandra", 6, "True Elements Wholegrain Rolled Oats", "109"),
+        _row("Mumbai", "Bandra", 8, "GOAT Life High Protein Overnight Instant Oats Almond Kulfi", "119"),
+    ])
+    df_new = pd.DataFrame([])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    gone_by_name = {g["product"]: g for g in changes["gone_competitors"]}
+    assert gone_by_name["True Elements Wholegrain Rolled Oats"]["is_goat"] is False
+    assert gone_by_name["GOAT Life High Protein Overnight Instant Oats Almond Kulfi"]["is_goat"] is True
+
+
+def test_build_email_html_includes_gone_products_section():
+    changes = {
+        "goat_displaced": [], "goat_displaced_localities": {},
+        "goat_recovered": [], "rank_intrusions": [], "rank_intrusion_localities": {},
+        "rank_moved": [],
+        "new_competitors": [],
+        "gone_competitors": [{"city": "Mumbai", "locality": "Bandra", "rank": 6,
+                              "product": "True Elements Wholegrain Rolled Oats", "is_goat": False}],
+        "price_changes": [],
+    }
+
+    html = sm.build_email_html(changes, "2026-07-01", "2026-06-24")
+
+    assert "No Longer Listed" in html
+    assert "True Elements Wholegrain Rolled" in html
+
+
+def test_goat_product_going_fully_missing_counts_toward_severity():
+    # A GOAT product that vanishes entirely (not just displaced from ranks 1-4)
+    # should still register as a real loss of shelf presence.
+    changes = {
+        "goat_displaced": [], "goat_displaced_localities": {},
+        "goat_recovered": [], "rank_intrusions": [], "rank_intrusion_localities": {},
+        "rank_moved": [],
+        "new_competitors": [],
+        "gone_competitors": [{"city": "Mumbai", "locality": "Bandra", "rank": 8,
+                              "product": "GOAT Life High Protein Overnight Instant Oats Almond Kulfi",
+                              "is_goat": True}],
+        "price_changes": [],
+    }
+
+    html = sm.build_email_html(changes, "2026-07-01", "2026-06-24")
+
+    assert "GOAT LIFE SHELF DISRUPTED" in html
+    assert '<div class="num" style="color:#e53e3e">1</div>' in html
+
+
+def test_goat_displaced_now_label_does_not_repeat_same_name():
+    # When a GOAT product is pushed out of ranks 1-4 but is still listed
+    # (just at a worse rank), the old "now" label repeated the exact same
+    # product name as "was", which read as "Was: X -> Now: X" (confusing).
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 3, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 6, "GOAT Life Mocha Marvel", "119")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["goat_displaced"]) == 1
+    entry = changes["goat_displaced"][0]
+    assert entry["was"] == "GOAT Life Mocha Marvel"
+    assert entry["now"] != entry["was"]
+    assert "6" in entry["now"]

@@ -205,7 +205,7 @@ def detect_changes(df_new, df_old):
         # --- Product disappeared from this locality ---
         if old_entry and not new_entry and not is_placeholder:
             gone_competitors.append({"city": city, "locality": locality,
-                                     "rank": old_rank, "product": name})
+                                     "rank": old_rank, "product": name, "is_goat": is_goat})
 
         # --- Rank movement for a product present in both weeks ---
         if new_entry and old_entry and new_rank != old_rank and not is_placeholder:
@@ -216,8 +216,9 @@ def detect_changes(df_new, df_old):
         # --- GOAT Life displaced from ranks 1-4 ---
         if not is_placeholder and is_goat and old_entry and old_rank in [1, 2, 3, 4]:
             if not new_entry or new_rank not in [1, 2, 3, 4]:
+                now_label = f"Still listed, now rank {new_rank}" if new_entry else "MISSING"
                 entry = {"city": city, "locality": locality, "rank": old_rank,
-                         "was": name, "now": (name if new_entry else "MISSING")}
+                         "was": name, "now": now_label}
                 goat_displaced.append(entry)
                 k = f"{city}|{old_rank}"
                 goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
@@ -262,7 +263,8 @@ def detect_changes(df_new, df_old):
 # STEP 4 — Gmail Alert
 # ─────────────────────────────────────────────
 def build_email_html(changes, new_date, old_date):
-    total_displaced = len(changes["goat_displaced"])
+    goat_gone_count = len([g for g in changes["gone_competitors"] if g["is_goat"]])
+    total_displaced = len(changes["goat_displaced"]) + goat_gone_count
     total_intrusions = len(set(
         f"{x['city']}|{x['intruder']}" for x in changes["rank_intrusions"]
     ))
@@ -405,6 +407,20 @@ def build_email_html(changes, new_date, old_date):
             html += f'<div class="info-item">{name}</div>'
         html += '</div>'
 
+    # Products no longer listed
+    if changes["gone_competitors"]:
+        html += '<div class="section"><h2>🚪 No Longer Listed</h2>'
+        seen_gone = set()
+        for item in changes["gone_competitors"]:
+            k = f"{item['product'][:35]}|{item['city']}"
+            if k in seen_gone:
+                continue
+            seen_gone.add(k)
+            css_class = "alert-item" if item["is_goat"] else "warn-item"
+            html += (f'<div class="{css_class}"><strong>{item["product"][:35]}</strong> '
+                      f'— last seen rank {item["rank"]} in {item["city"]} ({item["locality"]})</div>')
+        html += '</div>'
+
     # All clear footer
     if total_displaced == 0 and total_intrusions == 0:
         html += '''<div class="section">
@@ -536,7 +552,7 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
   .chart-box {{ background: #1a1a1a; padding: 24px; border: 1px solid #333; margin-bottom: 24px; }}
   .chart-box h2 {{ font-size: 14px; color: #aaa; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.1em; }}
   .note {{ color: #666; font-size: 12px; margin-top: 8px; }}
-  canvas {{ max-height: 300px; }}
+  .chart-container {{ position: relative; width: 100%; height: 300px; }}
 </style>
 </head>
 <body>
@@ -565,7 +581,9 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
 <div class="chart-box">
   <h2>Average Rank by SKU — Weekly Trend</h2>
   <p class="note">Lower rank number = better position. Rank 1 = top result.</p>
-  <canvas id="rankChart"></canvas>
+  <div class="chart-container">
+    <canvas id="rankChart"></canvas>
+  </div>
 </div>
 
 <script>
@@ -578,6 +596,7 @@ new Chart(ctx, {{
   data: {{ labels: weeks, datasets: datasets }},
   options: {{
     responsive: true,
+    maintainAspectRatio: false,
     scales: {{
       y: {{
         reverse: true,
@@ -638,7 +657,8 @@ def main():
         logging.info(f"  New products          : {len(changes['new_competitors'])}")
 
         # 4. Email
-        total_changes = len(changes["goat_displaced"]) + len(changes["rank_intrusions"])
+        goat_gone_count = len([g for g in changes["gone_competitors"] if g["is_goat"]])
+        total_changes = len(changes["goat_displaced"]) + len(changes["rank_intrusions"]) + goat_gone_count
         if total_changes > 0:
             subject = f"🔴 GOAT Life Shelf Alert — {total_changes} changes detected ({new_date})"
         else:
