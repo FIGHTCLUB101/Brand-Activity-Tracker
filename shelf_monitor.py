@@ -10,7 +10,7 @@ What this does:
   4. Regenerates the HTML trend dashboard
 
 Setup (one-time):
-  - Edit config.json with your Gmail address and App Password
+  - Edit config.secrets.json with your Gmail address and App Password
   - To get a Gmail App Password:
       Google Account → Security → 2-Step Verification → App passwords
       Select "Mail" and generate a 16-character password
@@ -415,7 +415,7 @@ def build_email_html(changes, summary, new_date, old_date):
 
 def send_gmail(subject, html_body):
     if GMAIL_APP_PASSWORD == "YOUR_16_CHAR_APP_PASSWORD":
-        print("⚠️  Gmail not configured. Skipping email. Edit config.json.", flush=True)
+        print("⚠️  Gmail not configured. Skipping email. Edit config.secrets.json.", flush=True)
         return
 
     msg = MIMEMultipart("alternative")
