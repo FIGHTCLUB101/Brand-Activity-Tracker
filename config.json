@@ -1,0 +1,30 @@
+{
+    "paths": {
+        "scrape_folder": "C:\\Users\\singh\\Desktop\\SCRAPE",
+        "goatlife_output": "C:\\Users\\singh\\Desktop\\SCRAPE\\blinkit_goatlife_data.xlsx",
+        "shelf_history_folder": "C:\\Users\\singh\\Desktop\\SCRAPE\\shelf_history",
+        "dashboard_output": "C:\\Users\\singh\\Desktop\\SCRAPE\\shelf_dashboard.html"
+    },
+
+    "gmail": {
+        "sender_email": "YOUR_GMAIL@gmail.com",
+        "app_password": "YOUR_16_CHAR_APP_PASSWORD",
+        "recipients": [
+            "YOUR_GMAIL@gmail.com"
+        ]
+    },
+
+    "alert_rules": {
+        "price_change_threshold_inr": 20,
+        "rank_change_threshold": 1,
+        "goat_expected_ranks": [1, 2, 3, 4],
+        "goat_brand_keyword": "GOAT Life"
+    },
+
+    "goat_skus": [
+        "GOAT Life High Protein Overnight Instant Oats Mocha Marvel",
+        "GOAT Life High Protein Overnight Instant Oats Choco-Nut Crunch",
+        "GOAT Life High Protein Overnight Instant Oats Choco Hazelnut",
+        "GOAT Life High Protein Overnight Instant Oats Almond Kulfi"
+    ]
+}

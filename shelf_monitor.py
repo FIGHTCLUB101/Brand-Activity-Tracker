@@ -1,0 +1,627 @@
+"""
+Shelf Monitor — GOAT Life Blinkit Watch
+----------------------------------------
+Run AFTER scrape_blinkit_goatlife.py completes.
+
+What this does:
+  1. Archives today's scrape into shelf_history/YYYY-MM-DD.xlsx
+  2. Compares it against last week's archived file
+  3. Sends a Gmail alert summarising what changed
+  4. Regenerates the HTML trend dashboard
+
+Setup (one-time):
+  - Edit config.json with your Gmail address and App Password
+  - To get a Gmail App Password:
+      Google Account → Security → 2-Step Verification → App passwords
+      Select "Mail" and generate a 16-character password
+"""
+
+import sys
+sys.stdout.reconfigure(encoding='utf-8')
+
+import os, json, glob, shutil, smtplib, ssl, re
+import pandas as pd
+from datetime import date, datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+# ─────────────────────────────────────────────
+# Load config
+# ─────────────────────────────────────────────
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(SCRIPT_DIR, "config.json")
+
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+
+SCRAPE_FOLDER       = cfg["paths"]["scrape_folder"]
+GOATLIFE_OUTPUT     = cfg["paths"]["goatlife_output"]
+HISTORY_FOLDER      = cfg["paths"]["shelf_history_folder"]
+DASHBOARD_OUTPUT    = cfg["paths"]["dashboard_output"]
+GMAIL_SENDER        = cfg["gmail"]["sender_email"]
+GMAIL_APP_PASSWORD  = cfg["gmail"]["app_password"]
+RECIPIENTS          = cfg["gmail"]["recipients"]
+PRICE_THRESHOLD     = cfg["alert_rules"]["price_change_threshold_inr"]
+RANK_THRESHOLD      = cfg["alert_rules"]["rank_change_threshold"]
+GOAT_KEYWORD        = cfg["alert_rules"]["goat_brand_keyword"]
+GOAT_SKUS           = cfg["goat_skus"]
+
+os.makedirs(HISTORY_FOLDER, exist_ok=True)
+
+# ─────────────────────────────────────────────
+# STEP 1 — Archive today's scrape
+# ─────────────────────────────────────────────
+def archive_todays_scrape():
+    today_str = date.today().strftime("%Y-%m-%d")
+    dest = os.path.join(HISTORY_FOLDER, f"{today_str}.xlsx")
+
+    if not os.path.exists(GOATLIFE_OUTPUT):
+        print(f"❌ Scrape output not found: {GOATLIFE_OUTPUT}", flush=True)
+        return None
+
+    shutil.copy2(GOATLIFE_OUTPUT, dest)
+    print(f"✅ Archived → {dest}", flush=True)
+    return dest
+
+
+# ─────────────────────────────────────────────
+# STEP 2 — Load the two most recent files
+# ─────────────────────────────────────────────
+def load_two_most_recent():
+    pattern = os.path.join(HISTORY_FOLDER, "*.xlsx")
+    files = sorted(glob.glob(pattern))
+
+    if len(files) < 2:
+        print("⚠️  Need at least 2 weekly files to compare. Skipping comparison.", flush=True)
+        return None, None, None, None
+
+    new_path = files[-1]
+    old_path = files[-2]
+
+    new_date = os.path.basename(new_path).replace(".xlsx", "")
+    old_date = os.path.basename(old_path).replace(".xlsx", "")
+
+    print(f"📊 Comparing:\n   NEW: {new_date}\n   OLD: {old_date}", flush=True)
+
+    df_new = pd.read_excel(new_path)
+    df_old = pd.read_excel(old_path)
+
+    return df_new, df_old, new_date, old_date
+
+
+# ─────────────────────────────────────────────
+# STEP 3 — Change detection
+# ─────────────────────────────────────────────
+def extract_price(price_str):
+    if pd.isna(price_str) or str(price_str) in ("N/A", "nan", ""):
+        return None
+    m = re.search(r"(\d+)", str(price_str).replace(",", ""))
+    return int(m.group(1)) if m else None
+
+
+def build_shelf_snapshot(df):
+    """
+    Returns a dict: {(City, Locality, Rank): {name, price}}
+    Only for numeric ranks (skips 'N/A' error rows).
+    """
+    snap = {}
+    for _, row in df.iterrows():
+        try:
+            rank = int(row["Rank"])
+        except (ValueError, TypeError):
+            continue
+        key = (str(row["City"]), str(row["Locality"]), rank)
+        snap[key] = {
+            "name": str(row["Product Name"]).strip(),
+            "price": extract_price(row.get("Selling Price")),
+        }
+    return snap
+
+
+def detect_changes(df_new, df_old):
+    snap_new = build_shelf_snapshot(df_new)
+    snap_old = build_shelf_snapshot(df_old)
+
+    all_keys_new = set(snap_new.keys())
+    all_keys_old = set(snap_old.keys())
+    all_keys = all_keys_new | all_keys_old
+
+    # Track changes grouped by type
+    goat_displaced    = []   # GOAT Life product no longer at expected rank
+    goat_recovered    = []   # GOAT Life returned to a rank
+    new_competitors   = []   # Brand new product at a rank slot
+    gone_competitors  = []   # Product disappeared from rank slot
+    rank_intrusions   = []   # Competitor moved into GOAT's rank zone (1-4)
+    price_changes     = []   # Any price change >= threshold
+
+    # Cities × localities to count occurrences
+    goat_displaced_localities = {}
+    rank_intrusion_localities = {}
+
+    for key in all_keys:
+        city, locality, rank = key
+        new_entry = snap_new.get(key)
+        old_entry = snap_old.get(key)
+
+        new_name  = new_entry["name"]  if new_entry else None
+        old_name  = old_entry["name"]  if old_entry else None
+        new_price = new_entry["price"] if new_entry else None
+        old_price = old_entry["price"] if old_entry else None
+
+        is_goat_rank = rank in [1, 2, 3, 4]
+
+        # --- GOAT Life displacement ---
+        if is_goat_rank and old_name and GOAT_KEYWORD in old_name:
+            if not new_name or GOAT_KEYWORD not in new_name:
+                entry = {"city": city, "locality": locality, "rank": rank,
+                         "was": old_name, "now": new_name or "MISSING"}
+                goat_displaced.append(entry)
+                k = f"{city}|{rank}"
+                goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
+
+        # --- GOAT Life recovery ---
+        if is_goat_rank and new_name and GOAT_KEYWORD in new_name:
+            if not old_name or GOAT_KEYWORD not in old_name:
+                goat_recovered.append({"city": city, "locality": locality,
+                                       "rank": rank, "product": new_name})
+
+        # --- Competitor intrusion into ranks 1-4 ---
+        if is_goat_rank and new_name and GOAT_KEYWORD not in new_name and new_name not in ("N/A", "Not Available", "Location Error"):
+            if not old_name or GOAT_KEYWORD in (old_name or ""):
+                entry = {"city": city, "locality": locality, "rank": rank, "intruder": new_name}
+                rank_intrusions.append(entry)
+                k = f"{new_name[:30]}|{city}"
+                rank_intrusion_localities[k] = rank_intrusion_localities.get(k, 0) + 1
+
+        # --- New product at this rank ---
+        if new_name and not old_name and new_name not in ("N/A", "Not Available", "Location Error"):
+            new_competitors.append({"city": city, "locality": locality,
+                                    "rank": rank, "product": new_name})
+
+        # --- Product disappeared ---
+        if old_name and not new_name and old_name not in ("N/A", "Not Available", "Location Error"):
+            gone_competitors.append({"city": city, "locality": locality,
+                                     "rank": rank, "product": old_name})
+
+        # --- Price change ---
+        if new_price and old_price and abs(new_price - old_price) >= PRICE_THRESHOLD:
+            if new_name and new_name not in ("N/A", "Not Available", "Location Error"):
+                price_changes.append({
+                    "city": city, "locality": locality, "rank": rank,
+                    "product": new_name,
+                    "old_price": old_price, "new_price": new_price,
+                    "change": new_price - old_price,
+                })
+
+    return {
+        "goat_displaced": goat_displaced,
+        "goat_displaced_localities": goat_displaced_localities,
+        "goat_recovered": goat_recovered,
+        "rank_intrusions": rank_intrusions,
+        "rank_intrusion_localities": rank_intrusion_localities,
+        "new_competitors": new_competitors,
+        "gone_competitors": gone_competitors,
+        "price_changes": price_changes,
+    }
+
+
+def aggregate_changes(changes):
+    """Summarise raw changes into city-level counts for cleaner reporting."""
+    summary = {}
+
+    for item in changes["goat_displaced"]:
+        city = item["city"]
+        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
+        summary[city]["displaced"] += 1
+
+    for item in changes["rank_intrusions"]:
+        city = item["city"]
+        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
+        entry = f"{item['intruder'][:35]} at rank {item['rank']}"
+        if entry not in summary[city]["intrusions"]:
+            summary[city]["intrusions"].append(entry)
+
+    for item in changes["price_changes"]:
+        city = item["city"]
+        summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
+        direction = "▼" if item["change"] < 0 else "▲"
+        entry = f"{item['product'][:30]} {direction}₹{abs(item['change'])} (₹{item['old_price']}→₹{item['new_price']})"
+        if entry not in summary[city]["price_drops"]:
+            summary[city]["price_drops"].append(entry)
+
+    # Deduplicate new competitors by name (not per locality)
+    seen_new = set()
+    for item in changes["new_competitors"]:
+        name = item["product"]
+        if name not in seen_new and GOAT_KEYWORD not in name:
+            seen_new.add(name)
+            city = item["city"]
+            summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
+            if name not in summary[city]["new_brands"]:
+                summary[city]["new_brands"].append(name[:40])
+
+    return summary
+
+
+# ─────────────────────────────────────────────
+# STEP 4 — Gmail Alert
+# ─────────────────────────────────────────────
+def build_email_html(changes, summary, new_date, old_date):
+    total_displaced = len(changes["goat_displaced"])
+    total_intrusions = len(set(
+        f"{x['city']}|{x['intruder']}" for x in changes["rank_intrusions"]
+    ))
+    total_price = len(changes["price_changes"])
+
+    severity = "🟢 ALL CLEAR" if total_displaced == 0 and total_intrusions == 0 else \
+               "🟡 CHANGES DETECTED" if total_displaced == 0 else \
+               "🔴 GOAT LIFE SHELF DISRUPTED"
+
+    html = f"""
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  body {{ font-family: Arial, sans-serif; background: #f5f5f5; color: #1a1a1a; }}
+  .container {{ max-width: 620px; margin: 0 auto; background: white; }}
+  .header {{ background: #0d0d0d; color: white; padding: 28px 32px; }}
+  .header h1 {{ margin: 0; font-size: 22px; }}
+  .header .sub {{ color: #aaa; font-size: 13px; margin-top: 6px; }}
+  .severity {{ padding: 16px 32px; font-size: 17px; font-weight: bold;
+               background: {'#fff0f0' if '🔴' in severity else '#fffbe6' if '🟡' in severity else '#f0fff4'}; }}
+  .section {{ padding: 20px 32px; border-bottom: 1px solid #eee; }}
+  .section h2 {{ font-size: 14px; color: #666; text-transform: uppercase;
+                 letter-spacing: 0.1em; margin-bottom: 12px; }}
+  .alert-item {{ background: #fff5f5; border-left: 3px solid #e53e3e;
+                 padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }}
+  .warn-item  {{ background: #fffbeb; border-left: 3px solid #d69e2e;
+                 padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }}
+  .info-item  {{ background: #f0fff4; border-left: 3px solid #38a169;
+                 padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }}
+  .stat-row {{ display: flex; gap: 12px; margin: 12px 0; }}
+  .stat {{ flex: 1; background: #f8f8f8; padding: 12px; text-align: center; }}
+  .stat .num {{ font-size: 28px; font-weight: bold; color: #0d0d0d; }}
+  .stat .lbl {{ font-size: 11px; color: #888; margin-top: 4px; }}
+  .footer {{ padding: 16px 32px; font-size: 11px; color: #aaa; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+  th {{ background: #f0f0f0; padding: 8px; text-align: left; }}
+  td {{ padding: 8px; border-bottom: 1px solid #f0f0f0; }}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <h1>🐐 GOAT Life — Shelf Monitor</h1>
+    <div class="sub">Blinkit Brand Search: "Goat Life" &nbsp;|&nbsp; {old_date} → {new_date}</div>
+  </div>
+
+  <div class="severity">{severity}</div>
+
+  <div class="section">
+    <div class="stat-row">
+      <div class="stat">
+        <div class="num" style="color:{'#e53e3e' if total_displaced > 0 else '#38a169'}">{total_displaced}</div>
+        <div class="lbl">GOAT rank disruptions</div>
+      </div>
+      <div class="stat">
+        <div class="num" style="color:{'#d69e2e' if total_intrusions > 0 else '#38a169'}">{total_intrusions}</div>
+        <div class="lbl">Competitor intrusions</div>
+      </div>
+      <div class="stat">
+        <div class="num">{total_price}</div>
+        <div class="lbl">Price changes ≥₹{PRICE_THRESHOLD}</div>
+      </div>
+    </div>
+  </div>
+"""
+
+    # GOAT displaced
+    if changes["goat_displaced"]:
+        html += '<div class="section"><h2>🔴 GOAT Life Rank Disruptions</h2>'
+        by_city = {}
+        for item in changes["goat_displaced"]:
+            by_city.setdefault(item["city"], []).append(item)
+        for city, items in sorted(by_city.items()):
+            html += f'<div class="alert-item"><strong>{city}</strong> — {len(items)} localities affected<br>'
+            ranks = sorted(set(i["rank"] for i in items))
+            html += f'Affected ranks: {", ".join(str(r) for r in ranks)}<br>'
+            sample = items[0]
+            html += f'Sample: {sample["locality"]} | Was: {sample["was"][:35]} → Now: {sample["now"][:35]}</div>'
+        html += '</div>'
+
+    # Competitor intrusions into ranks 1-4
+    if changes["rank_intrusions"]:
+        html += '<div class="section"><h2>🟡 Competitors in GOAT Territory (Ranks 1–4)</h2>'
+        by_intruder = {}
+        for item in changes["rank_intrusions"]:
+            k = f"{item['intruder'][:35]}"
+            by_intruder.setdefault(k, {"cities": set(), "ranks": set(), "count": 0})
+            by_intruder[k]["cities"].add(item["city"])
+            by_intruder[k]["ranks"].add(item["rank"])
+            by_intruder[k]["count"] += 1
+        for name, data in sorted(by_intruder.items(), key=lambda x: -x[1]["count"]):
+            html += f'<div class="warn-item"><strong>{name}</strong><br>'
+            html += f'{data["count"]} localities | Cities: {", ".join(sorted(data["cities"]))} | Ranks: {sorted(data["ranks"])}</div>'
+        html += '</div>'
+
+    # Price changes
+    if changes["price_changes"]:
+        html += '<div class="section"><h2>💰 Price Changes (≥₹{PRICE_THRESHOLD})</h2>'
+        seen = {}
+        for item in changes["price_changes"]:
+            k = item["product"][:40]
+            if k not in seen:
+                seen[k] = item
+        html += '<table><tr><th>Product</th><th>Old</th><th>New</th><th>Δ</th><th>City</th></tr>'
+        for k, item in list(seen.items())[:15]:
+            direction = "▼" if item["change"] < 0 else "▲"
+            color = "#e53e3e" if item["change"] < 0 else "#38a169"
+            html += f'<tr><td>{item["product"][:38]}</td>'
+            html += f'<td>₹{item["old_price"]}</td><td>₹{item["new_price"]}</td>'
+            html += f'<td style="color:{color};font-weight:bold">{direction}₹{abs(item["change"])}</td>'
+            html += f'<td>{item["city"]}</td></tr>'
+        html += '</table></div>'
+
+    # New brands
+    new_brand_names = list(dict.fromkeys([
+        x["product"][:45] for x in changes["new_competitors"]
+        if GOAT_KEYWORD not in x["product"] and
+        x["product"] not in ("N/A", "Not Available", "Location Error")
+    ]))
+    if new_brand_names:
+        html += '<div class="section"><h2>🆕 New Products Appeared</h2>'
+        for name in new_brand_names[:8]:
+            html += f'<div class="info-item">{name}</div>'
+        html += '</div>'
+
+    # All clear footer
+    if total_displaced == 0 and total_intrusions == 0:
+        html += '''<div class="section">
+            <div class="info-item" style="font-size:15px; text-align:center;">
+                ✅ GOAT Life holds ranks 1–4 across all monitored localities.<br>
+                No competitor has moved into your shelf space this week.
+            </div>
+        </div>'''
+
+    html += f'''
+  <div class="footer">
+    Shelf Monitor — auto-generated {datetime.now().strftime("%d %b %Y %H:%M")}<br>
+    Comparing {old_date} vs {new_date} | GOAT Life Blinkit Brand Search Monitor
+  </div>
+</div>
+</body>
+</html>
+'''
+    return html
+
+
+def send_gmail(subject, html_body):
+    if GMAIL_APP_PASSWORD == "YOUR_16_CHAR_APP_PASSWORD":
+        print("⚠️  Gmail not configured. Skipping email. Edit config.json.", flush=True)
+        return
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"]    = GMAIL_SENDER
+    msg["To"]      = ", ".join(RECIPIENTS)
+    msg.attach(MIMEText(html_body, "html"))
+
+    context = ssl.create_default_context()
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context) as server:
+            server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
+            server.sendmail(GMAIL_SENDER, RECIPIENTS, msg.as_string())
+        print(f"✅ Email sent to: {', '.join(RECIPIENTS)}", flush=True)
+    except Exception as e:
+        print(f"❌ Gmail error: {e}", flush=True)
+
+
+# ─────────────────────────────────────────────
+# STEP 5 — HTML Dashboard Generator
+# ─────────────────────────────────────────────
+def generate_dashboard():
+    pattern = os.path.join(HISTORY_FOLDER, "*.xlsx")
+    files = sorted(glob.glob(pattern))
+
+    if not files:
+        print("⚠️  No history files found for dashboard.", flush=True)
+        return
+
+    # For each week, calculate average rank per GOAT Life SKU across all localities
+    trend_data = {}   # {sku_short_name: {date: avg_rank}}
+    weeks = []
+
+    for fpath in files:
+        week = os.path.basename(fpath).replace(".xlsx", "")
+        weeks.append(week)
+        df = pd.read_excel(fpath)
+
+        for sku in GOAT_SKUS:
+            # Short name for display
+            short = sku.split("Instant Oats")[-1].strip() if "Instant Oats" in sku else sku[-20:]
+            trend_data.setdefault(short, {})
+
+            sku_rows = df[df["Product Name"].str.contains(short.split()[-1], na=False, case=False)]
+            if len(sku_rows) > 0:
+                try:
+                    avg_rank = pd.to_numeric(sku_rows["Rank"], errors="coerce").mean()
+                    trend_data[short][week] = round(avg_rank, 2) if not pd.isna(avg_rank) else None
+                except:
+                    trend_data[short][week] = None
+            else:
+                trend_data[short][week] = None
+
+    # Build Chart.js datasets
+    colors = ["#e8652a", "#2a7a4b", "#4a90e2", "#d4841a"]
+    datasets = []
+    for i, (sku, week_data) in enumerate(trend_data.items()):
+        data_points = [week_data.get(w) for w in weeks]
+        datasets.append({
+            "label": sku,
+            "data": data_points,
+            "borderColor": colors[i % len(colors)],
+            "backgroundColor": colors[i % len(colors)] + "22",
+            "tension": 0.3,
+            "fill": False,
+        })
+
+    import json as _json
+    datasets_json = _json.dumps(datasets)
+    weeks_json    = _json.dumps(weeks)
+
+    # Latest week stats
+    latest_df = pd.read_excel(files[-1])
+    latest_week = weeks[-1]
+    total_localities = latest_df["Locality"].nunique() if "Locality" in latest_df.columns else "N/A"
+
+    goat_rows = latest_df[latest_df["Product Name"].str.contains("GOAT Life", na=False)]
+    cities_live = goat_rows["City"].nunique() if len(goat_rows) > 0 else 0
+
+    # Count localities where Mocha Marvel is rank 1
+    mocha = latest_df[(latest_df["Product Name"].str.contains("Mocha", na=False)) &
+                      (latest_df["Rank"] == 1)]
+    rank1_count = len(mocha)
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GOAT Life — Shelf Monitor Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{ background: #0d0d0d; color: #f5f5f0; font-family: Arial, sans-serif; padding: 32px; }}
+  h1 {{ font-size: 24px; margin-bottom: 4px; }}
+  .sub {{ color: #888; font-size: 13px; margin-bottom: 32px; }}
+  .cards {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }}
+  .card {{ background: #1a1a1a; padding: 20px; border: 1px solid #333; }}
+  .card .num {{ font-size: 36px; font-weight: bold; color: #e8652a; }}
+  .card .lbl {{ font-size: 12px; color: #888; margin-top: 4px; }}
+  .chart-box {{ background: #1a1a1a; padding: 24px; border: 1px solid #333; margin-bottom: 24px; }}
+  .chart-box h2 {{ font-size: 14px; color: #aaa; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.1em; }}
+  .note {{ color: #666; font-size: 12px; margin-top: 8px; }}
+  canvas {{ max-height: 300px; }}
+</style>
+</head>
+<body>
+<h1>🐐 GOAT Life — Blinkit Shelf Monitor</h1>
+<div class="sub">Last updated: {latest_week} &nbsp;|&nbsp; Tracking brand search "Goat Life" &nbsp;|&nbsp; {len(weeks)} weeks of history</div>
+
+<div class="cards">
+  <div class="card">
+    <div class="num">{rank1_count}</div>
+    <div class="lbl">Localities where Mocha Marvel is #1 this week</div>
+  </div>
+  <div class="card">
+    <div class="num">{cities_live}</div>
+    <div class="lbl">Cities with GOAT Life on shelf ({latest_week})</div>
+  </div>
+  <div class="card">
+    <div class="num">{total_localities}</div>
+    <div class="lbl">Localities monitored per week</div>
+  </div>
+  <div class="card">
+    <div class="num">{len(weeks)}</div>
+    <div class="lbl">Weeks of shelf history</div>
+  </div>
+</div>
+
+<div class="chart-box">
+  <h2>Average Rank by SKU — Weekly Trend</h2>
+  <p class="note">Lower rank number = better position. Rank 1 = top result.</p>
+  <canvas id="rankChart"></canvas>
+</div>
+
+<script>
+const weeks = {weeks_json};
+const datasets = {datasets_json};
+
+const ctx = document.getElementById("rankChart").getContext("2d");
+new Chart(ctx, {{
+  type: "line",
+  data: {{ labels: weeks, datasets: datasets }},
+  options: {{
+    responsive: true,
+    scales: {{
+      y: {{
+        reverse: true,
+        min: 1,
+        max: 15,
+        ticks: {{ color: "#888", stepSize: 1 }},
+        grid: {{ color: "#333" }},
+        title: {{ display: true, text: "Rank (1 = best)", color: "#aaa" }}
+      }},
+      x: {{
+        ticks: {{ color: "#888" }},
+        grid: {{ color: "#333" }}
+      }}
+    }},
+    plugins: {{
+      legend: {{ labels: {{ color: "#ccc" }} }},
+      tooltip: {{
+        callbacks: {{
+          label: function(ctx) {{
+            return ctx.dataset.label + ": Rank " + ctx.parsed.y;
+          }}
+        }}
+      }}
+    }}
+  }}
+}});
+</script>
+</body>
+</html>
+"""
+    with open(DASHBOARD_OUTPUT, "w", encoding="utf-8") as f:
+        f.write(html)
+    print(f"✅ Dashboard → {DASHBOARD_OUTPUT}", flush=True)
+
+
+# ─────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────
+def main():
+    print("\n" + "="*60, flush=True)
+    print("  GOAT LIFE SHELF MONITOR", flush=True)
+    print("="*60 + "\n", flush=True)
+
+    # 1. Archive
+    archived = archive_todays_scrape()
+
+    # 2. Load two most recent
+    df_new, df_old, new_date, old_date = load_two_most_recent()
+
+    # 3. Compare
+    if df_new is not None:
+        print("\n🔍 Detecting changes...", flush=True)
+        changes = detect_changes(df_new, df_old)
+        summary = aggregate_changes(changes)
+
+        print(f"  GOAT rank disruptions : {len(changes['goat_displaced'])}", flush=True)
+        print(f"  Competitor intrusions : {len(changes['rank_intrusions'])}", flush=True)
+        print(f"  Price changes         : {len(changes['price_changes'])}", flush=True)
+        print(f"  New products          : {len(changes['new_competitors'])}", flush=True)
+
+        # 4. Email
+        total_changes = len(changes["goat_displaced"]) + len(changes["rank_intrusions"])
+        if total_changes > 0:
+            subject = f"🔴 GOAT Life Shelf Alert — {total_changes} changes detected ({new_date})"
+        else:
+            subject = f"✅ GOAT Life Shelf Monitor — All Clear ({new_date})"
+
+        print(f"\n📧 Sending: {subject}", flush=True)
+        html_body = build_email_html(changes, summary, new_date, old_date)
+        send_gmail(subject, html_body)
+
+    # 5. Dashboard
+    print("\n📊 Generating dashboard...", flush=True)
+    generate_dashboard()
+
+    print("\n" + "="*60, flush=True)
+    print("  MONITOR COMPLETE", flush=True)
+    print("="*60 + "\n", flush=True)
+
+
+if __name__ == "__main__":
+    main()
