@@ -219,3 +219,47 @@ def test_build_email_html_includes_rank_movement_section():
     assert "Rank Movement" in html
     assert "Prustlr Discovery Protein Oats" in html
     assert "5" in html and "3" in html
+
+
+def test_dashboard_sku_matching_does_not_misattribute_unrelated_products(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Almond Kulfi", "119"),
+        # Unrelated competitor product containing the word "Kulfi" — must NOT be
+        # folded into the GOAT Life "Almond Kulfi" trend line under the fix.
+        _row("Mumbai", "Andheri", 9, "Rasna Kulfi Flavour Drink Mix", "45"),
+    ])
+    df.to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_path = tmp_path / "dash.html"
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Almond Kulfi"]
+    sm.generate_dashboard(str(history), goat_skus, str(dashboard_path))
+
+    html = dashboard_path.read_text(encoding="utf-8")
+    # The average rank for "Almond Kulfi" should be exactly 1 (only the GOAT
+    # product), not averaged with the unrelated rank-9 "Kulfi" drink mix.
+    assert '"data":[1.0]' in html.replace(" ", "")
+
+
+def test_dashboard_rank1_card_counts_any_goat_sku(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+        _row("Delhi", "Saket", 1, "GOAT Life High Protein Overnight Instant Oats Choco Hazelnut", "69"),
+        _row("Chennai", "T Nagar", 2, "GOAT Life High Protein Overnight Instant Oats Almond Kulfi", "119"),
+    ])
+    df.to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_path = tmp_path / "dash.html"
+    goat_skus = [
+        "GOAT Life High Protein Overnight Instant Oats Mocha Marvel",
+        "GOAT Life High Protein Overnight Instant Oats Choco Hazelnut",
+        "GOAT Life High Protein Overnight Instant Oats Almond Kulfi",
+    ]
+    sm.generate_dashboard(str(history), goat_skus, str(dashboard_path))
+
+    html = dashboard_path.read_text(encoding="utf-8")
+    assert '<div class="num">2</div>' in html
+    assert "GOAT Life SKU is #1 this week" in html

@@ -477,13 +477,10 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
             short = sku.split("Instant Oats")[-1].strip() if "Instant Oats" in sku else sku[-20:]
             trend_data.setdefault(short, {})
 
-            sku_rows = df[df["Product Name"].str.contains(short.split()[-1], na=False, case=False)]
+            sku_rows = df[df["Product Name"].str.contains(re.escape(sku), na=False, case=False)]
             if len(sku_rows) > 0:
-                try:
-                    avg_rank = pd.to_numeric(sku_rows["Rank"], errors="coerce").mean()
-                    trend_data[short][week] = round(avg_rank, 2) if not pd.isna(avg_rank) else None
-                except:
-                    trend_data[short][week] = None
+                avg_rank = pd.to_numeric(sku_rows["Rank"], errors="coerce").mean()
+                trend_data[short][week] = round(avg_rank, 2) if not pd.isna(avg_rank) else None
             else:
                 trend_data[short][week] = None
 
@@ -513,10 +510,13 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
     goat_rows = latest_df[latest_df["Product Name"].str.contains("GOAT Life", na=False)]
     cities_live = goat_rows["City"].nunique() if len(goat_rows) > 0 else 0
 
-    # Count localities where Mocha Marvel is rank 1
-    mocha = latest_df[(latest_df["Product Name"].str.contains("Mocha", na=False)) &
-                      (latest_df["Rank"] == 1)]
-    rank1_count = len(mocha)
+    # Count localities where any GOAT Life SKU is rank 1
+    goat_sku_pattern = "|".join(re.escape(sku) for sku in goat_skus)
+    rank1_rows = latest_df[
+        latest_df["Product Name"].str.contains(goat_sku_pattern, na=False, case=False) &
+        (pd.to_numeric(latest_df["Rank"], errors="coerce") == 1)
+    ]
+    rank1_count = len(rank1_rows)
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -546,7 +546,7 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
 <div class="cards">
   <div class="card">
     <div class="num">{rank1_count}</div>
-    <div class="lbl">Localities where Mocha Marvel is #1 this week</div>
+    <div class="lbl">Localities where a GOAT Life SKU is #1 this week</div>
   </div>
   <div class="card">
     <div class="num">{cities_live}</div>
