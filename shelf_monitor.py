@@ -377,7 +377,7 @@ def build_email_html(changes, new_date, old_date):
 
     # Price changes
     if changes["price_changes"]:
-        html += '<div class="section"><h2>💰 Price Changes (≥₹{PRICE_THRESHOLD})</h2>'
+        html += f'<div class="section"><h2>💰 Price Changes (≥₹{PRICE_THRESHOLD})</h2>'
         seen = {}
         for item in changes["price_changes"]:
             k = item["product"][:40]

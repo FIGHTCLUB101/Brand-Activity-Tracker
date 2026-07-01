@@ -221,6 +221,25 @@ def test_build_email_html_includes_rank_movement_section():
     assert "5" in html and "3" in html
 
 
+def test_build_email_html_price_threshold_is_interpolated():
+    # Regression test: the "Price Changes" section header used a plain string
+    # instead of an f-string, so "{PRICE_THRESHOLD}" leaked into the email
+    # verbatim instead of being replaced with the configured value (20).
+    changes = {
+        "goat_displaced": [], "goat_displaced_localities": {},
+        "goat_recovered": [], "rank_intrusions": [], "rank_intrusion_localities": {},
+        "rank_moved": [], "new_competitors": [], "gone_competitors": [],
+        "price_changes": [{"city": "Mumbai", "locality": "Bandra", "rank": 1,
+                           "product": "Prustlr Discovery Protein Oats",
+                           "old_price": 449.0, "new_price": 469.0, "change": 20.0}],
+    }
+
+    html = sm.build_email_html(changes, "2026-07-01", "2026-06-24")
+
+    assert "≥₹20" in html
+    assert "{PRICE_THRESHOLD}" not in html
+
+
 def test_dashboard_sku_matching_does_not_misattribute_unrelated_products(tmp_path):
     history = tmp_path / "hist"
     history.mkdir()
