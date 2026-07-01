@@ -1,9 +1,9 @@
 {
     "paths": {
-        "scrape_folder": "C:\\Users\\singh\\Desktop\\SCRAPE",
-        "goatlife_output": "C:\\Users\\singh\\Desktop\\SCRAPE\\blinkit_goatlife_data.xlsx",
-        "shelf_history_folder": "C:\\Users\\singh\\Desktop\\SCRAPE\\shelf_history",
-        "dashboard_output": "C:\\Users\\singh\\Desktop\\SCRAPE\\shelf_dashboard.html"
+        "scrape_folder": "C:\\Users\\singh\\Downloads\\goatlife_shelf_monitor",
+        "goatlife_output": "C:\\Users\\singh\\Downloads\\goatlife_shelf_monitor\\blinkit_goatlife_data.xlsx",
+        "shelf_history_folder": "C:\\Users\\singh\\Downloads\\goatlife_shelf_monitor\\shelf_history",
+        "dashboard_output": "C:\\Users\\singh\\Downloads\\goatlife_shelf_monitor\\shelf_dashboard.html"
     },
 
     "alert_rules": {

@@ -3,3 +3,6 @@ config.secrets.json
 *.log
 shelf_history/
 shelf_dashboard.html
+blinkit_goatlife_data.xlsx
+magicbricks_combined.xlsx
+__pycache__/
