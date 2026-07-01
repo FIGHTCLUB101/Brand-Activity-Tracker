@@ -185,9 +185,13 @@ def detect_changes(df_new, df_old):
 
         is_goat_rank = rank in [1, 2, 3, 4]
 
+        goat_keyword_lower = GOAT_KEYWORD.lower()
+        old_name_lower = old_name.lower() if old_name else ""
+        new_name_lower = new_name.lower() if new_name else ""
+
         # --- GOAT Life displacement ---
-        if is_goat_rank and old_name and GOAT_KEYWORD in old_name:
-            if not new_name or GOAT_KEYWORD not in new_name:
+        if is_goat_rank and old_name and goat_keyword_lower in old_name_lower:
+            if not new_name or goat_keyword_lower not in new_name_lower:
                 entry = {"city": city, "locality": locality, "rank": rank,
                          "was": old_name, "now": new_name or "MISSING"}
                 goat_displaced.append(entry)
@@ -195,14 +199,14 @@ def detect_changes(df_new, df_old):
                 goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
 
         # --- GOAT Life recovery ---
-        if is_goat_rank and new_name and GOAT_KEYWORD in new_name:
-            if not old_name or GOAT_KEYWORD not in old_name:
+        if is_goat_rank and new_name and goat_keyword_lower in new_name_lower:
+            if not old_name or goat_keyword_lower not in old_name_lower:
                 goat_recovered.append({"city": city, "locality": locality,
                                        "rank": rank, "product": new_name})
 
         # --- Competitor intrusion into ranks 1-4 ---
-        if is_goat_rank and new_name and GOAT_KEYWORD not in new_name and new_name not in ("N/A", "Not Available", "Location Error"):
-            if not old_name or GOAT_KEYWORD in (old_name or ""):
+        if is_goat_rank and new_name and goat_keyword_lower not in new_name_lower and new_name not in ("N/A", "Not Available", "Location Error"):
+            if not old_name or goat_keyword_lower in old_name_lower:
                 entry = {"city": city, "locality": locality, "rank": rank, "intruder": new_name}
                 rank_intrusions.append(entry)
                 k = f"{new_name[:30]}|{city}"
@@ -268,7 +272,7 @@ def aggregate_changes(changes):
     seen_new = set()
     for item in changes["new_competitors"]:
         name = item["product"]
-        if name not in seen_new and GOAT_KEYWORD not in name:
+        if name not in seen_new and GOAT_KEYWORD.lower() not in name.lower():
             seen_new.add(name)
             city = item["city"]
             summary.setdefault(city, {"displaced": 0, "intrusions": [], "price_drops": [], "new_brands": []})
@@ -401,7 +405,7 @@ def build_email_html(changes, summary, new_date, old_date):
     # New brands
     new_brand_names = list(dict.fromkeys([
         x["product"][:45] for x in changes["new_competitors"]
-        if GOAT_KEYWORD not in x["product"] and
+        if GOAT_KEYWORD.lower() not in x["product"].lower() and
         x["product"] not in ("N/A", "Not Available", "Location Error")
     ]))
     if new_brand_names:

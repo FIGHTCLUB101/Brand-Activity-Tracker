@@ -2,6 +2,7 @@ import json
 import logging
 
 import pytest
+import pandas as pd
 
 import shelf_monitor as sm
 
@@ -82,3 +83,19 @@ def test_generate_dashboard_corrupt_file_logs_and_raises(tmp_path, caplog):
         sm.generate_dashboard(str(history), ["GOAT Life Test"], str(tmp_path / "dash.html"))
 
     assert "Failed to read history file" in caplog.text
+
+
+def test_detect_changes_matches_goat_keyword_case_insensitively():
+    df_old = pd.DataFrame([
+        {"City": "Mumbai", "Locality": "Bandra", "Rank": 1,
+         "Product Name": "Goat Life Mocha Marvel", "Selling Price": "119"},
+    ])
+    df_new = pd.DataFrame([
+        {"City": "Mumbai", "Locality": "Bandra", "Rank": 1,
+         "Product Name": "Prustlr Discovery Protein Oats", "Selling Price": "449"},
+    ])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["goat_displaced"]) == 1
+    assert changes["goat_displaced"][0]["was"] == "Goat Life Mocha Marvel"
