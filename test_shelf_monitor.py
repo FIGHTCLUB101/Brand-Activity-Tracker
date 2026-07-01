@@ -61,3 +61,24 @@ def test_archive_missing_source_logs_error_returns_none(tmp_path, caplog):
 
     assert result is None
     assert "not found" in caplog.text
+
+
+def test_load_two_most_recent_corrupt_file_logs_and_raises(tmp_path, caplog):
+    (tmp_path / "2026-06-24.xlsx").write_text("not a real excel file", encoding="utf-8")
+    (tmp_path / "2026-07-01.xlsx").write_text("also not real", encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(Exception):
+        sm.load_two_most_recent(str(tmp_path))
+
+    assert "Failed to read history files" in caplog.text
+
+
+def test_generate_dashboard_corrupt_file_logs_and_raises(tmp_path, caplog):
+    history = tmp_path / "hist"
+    history.mkdir()
+    (history / "2026-07-01.xlsx").write_text("not real", encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(Exception):
+        sm.generate_dashboard(str(history), ["GOAT Life Test"], str(tmp_path / "dash.html"))
+
+    assert "Failed to read history file" in caplog.text

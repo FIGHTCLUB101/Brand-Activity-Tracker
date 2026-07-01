@@ -98,12 +98,12 @@ def archive_todays_scrape(goatlife_output, history_folder, today_str=None):
 # ─────────────────────────────────────────────
 # STEP 2 — Load the two most recent files
 # ─────────────────────────────────────────────
-def load_two_most_recent():
-    pattern = os.path.join(HISTORY_FOLDER, "*.xlsx")
+def load_two_most_recent(history_folder):
+    pattern = os.path.join(history_folder, "*.xlsx")
     files = sorted(glob.glob(pattern))
 
     if len(files) < 2:
-        print("⚠️  Need at least 2 weekly files to compare. Skipping comparison.", flush=True)
+        logging.warning("⚠️  Need at least 2 weekly files to compare. Skipping comparison.")
         return None, None, None, None
 
     new_path = files[-1]
@@ -112,10 +112,14 @@ def load_two_most_recent():
     new_date = os.path.basename(new_path).replace(".xlsx", "")
     old_date = os.path.basename(old_path).replace(".xlsx", "")
 
-    print(f"📊 Comparing:\n   NEW: {new_date}\n   OLD: {old_date}", flush=True)
+    logging.info(f"📊 Comparing:\n   NEW: {new_date}\n   OLD: {old_date}")
 
-    df_new = pd.read_excel(new_path)
-    df_old = pd.read_excel(old_path)
+    try:
+        df_new = pd.read_excel(new_path)
+        df_old = pd.read_excel(old_path)
+    except Exception:
+        logging.exception(f"Failed to read history files: {new_path}, {old_path}")
+        raise
 
     return df_new, df_old, new_date, old_date
 
@@ -429,7 +433,7 @@ def build_email_html(changes, summary, new_date, old_date):
 
 def send_gmail(subject, html_body):
     if GMAIL_APP_PASSWORD == "YOUR_16_CHAR_APP_PASSWORD":
-        print("⚠️  Gmail not configured. Skipping email. Edit config.secrets.json.", flush=True)
+        logging.warning("⚠️  Gmail not configured. Skipping email. Edit config.secrets.json.")
         return
 
     msg = MIMEMultipart("alternative")
@@ -443,20 +447,21 @@ def send_gmail(subject, html_body):
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context) as server:
             server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
             server.sendmail(GMAIL_SENDER, RECIPIENTS, msg.as_string())
-        print(f"✅ Email sent to: {', '.join(RECIPIENTS)}", flush=True)
-    except Exception as e:
-        print(f"❌ Gmail error: {e}", flush=True)
+        logging.info(f"✅ Email sent to: {', '.join(RECIPIENTS)}")
+    except Exception:
+        logging.exception("❌ Gmail error")
+        raise
 
 
 # ─────────────────────────────────────────────
 # STEP 5 — HTML Dashboard Generator
 # ─────────────────────────────────────────────
-def generate_dashboard():
-    pattern = os.path.join(HISTORY_FOLDER, "*.xlsx")
+def generate_dashboard(history_folder, goat_skus, dashboard_output):
+    pattern = os.path.join(history_folder, "*.xlsx")
     files = sorted(glob.glob(pattern))
 
     if not files:
-        print("⚠️  No history files found for dashboard.", flush=True)
+        logging.warning("⚠️  No history files found for dashboard.")
         return
 
     # For each week, calculate average rank per GOAT Life SKU across all localities
@@ -466,9 +471,13 @@ def generate_dashboard():
     for fpath in files:
         week = os.path.basename(fpath).replace(".xlsx", "")
         weeks.append(week)
-        df = pd.read_excel(fpath)
+        try:
+            df = pd.read_excel(fpath)
+        except Exception:
+            logging.exception(f"Failed to read history file for dashboard: {fpath}")
+            raise
 
-        for sku in GOAT_SKUS:
+        for sku in goat_skus:
             # Short name for display
             short = sku.split("Instant Oats")[-1].strip() if "Instant Oats" in sku else sku[-20:]
             trend_data.setdefault(short, {})
@@ -604,35 +613,35 @@ new Chart(ctx, {{
 </body>
 </html>
 """
-    with open(DASHBOARD_OUTPUT, "w", encoding="utf-8") as f:
+    with open(dashboard_output, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"✅ Dashboard → {DASHBOARD_OUTPUT}", flush=True)
+    logging.info(f"✅ Dashboard → {dashboard_output}")
 
 
 # ─────────────────────────────────────────────
 # MAIN
 # ─────────────────────────────────────────────
 def main():
-    print("\n" + "="*60, flush=True)
-    print("  GOAT LIFE SHELF MONITOR", flush=True)
-    print("="*60 + "\n", flush=True)
+    logging.info("\n" + "="*60)
+    logging.info("  GOAT LIFE SHELF MONITOR")
+    logging.info("="*60 + "\n")
 
     # 1. Archive
     archived = archive_todays_scrape(GOATLIFE_OUTPUT, HISTORY_FOLDER)
 
     # 2. Load two most recent
-    df_new, df_old, new_date, old_date = load_two_most_recent()
+    df_new, df_old, new_date, old_date = load_two_most_recent(HISTORY_FOLDER)
 
     # 3. Compare
     if df_new is not None:
-        print("\n🔍 Detecting changes...", flush=True)
+        logging.info("\n🔍 Detecting changes...")
         changes = detect_changes(df_new, df_old)
         summary = aggregate_changes(changes)
 
-        print(f"  GOAT rank disruptions : {len(changes['goat_displaced'])}", flush=True)
-        print(f"  Competitor intrusions : {len(changes['rank_intrusions'])}", flush=True)
-        print(f"  Price changes         : {len(changes['price_changes'])}", flush=True)
-        print(f"  New products          : {len(changes['new_competitors'])}", flush=True)
+        logging.info(f"  GOAT rank disruptions : {len(changes['goat_displaced'])}")
+        logging.info(f"  Competitor intrusions : {len(changes['rank_intrusions'])}")
+        logging.info(f"  Price changes         : {len(changes['price_changes'])}")
+        logging.info(f"  New products          : {len(changes['new_competitors'])}")
 
         # 4. Email
         total_changes = len(changes["goat_displaced"]) + len(changes["rank_intrusions"])
@@ -641,18 +650,22 @@ def main():
         else:
             subject = f"✅ GOAT Life Shelf Monitor — All Clear ({new_date})"
 
-        print(f"\n📧 Sending: {subject}", flush=True)
+        logging.info(f"\n📧 Sending: {subject}")
         html_body = build_email_html(changes, summary, new_date, old_date)
         send_gmail(subject, html_body)
 
     # 5. Dashboard
-    print("\n📊 Generating dashboard...", flush=True)
-    generate_dashboard()
+    logging.info("\n📊 Generating dashboard...")
+    generate_dashboard(HISTORY_FOLDER, GOAT_SKUS, DASHBOARD_OUTPUT)
 
-    print("\n" + "="*60, flush=True)
-    print("  MONITOR COMPLETE", flush=True)
-    print("="*60 + "\n", flush=True)
+    logging.info("\n" + "="*60)
+    logging.info("  MONITOR COMPLETE")
+    logging.info("="*60 + "\n")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logging.exception("Shelf monitor run failed")
+        sys.exit(1)
