@@ -30,3 +30,34 @@ def test_load_config_missing_secrets_raises(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         sm.load_config(str(tmp_path))
+
+
+def test_archive_same_day_rerun_warns_and_overwrites(tmp_path, caplog):
+    src = tmp_path / "source.xlsx"
+    src.write_text("data-v1", encoding="utf-8")
+    history = tmp_path / "shelf_history"
+    history.mkdir()
+
+    with caplog.at_level(logging.INFO):
+        dest1 = sm.archive_todays_scrape(str(src), str(history), today_str="2026-07-01")
+
+    src.write_text("data-v2", encoding="utf-8")
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        dest2 = sm.archive_todays_scrape(str(src), str(history), today_str="2026-07-01")
+
+    assert dest1 == dest2
+    assert "already exists" in caplog.text
+    assert (history / "2026-07-01.xlsx").read_text(encoding="utf-8") == "data-v2"
+
+
+def test_archive_missing_source_logs_error_returns_none(tmp_path, caplog):
+    history = tmp_path / "shelf_history"
+    history.mkdir()
+
+    with caplog.at_level(logging.ERROR):
+        result = sm.archive_todays_scrape(str(tmp_path / "missing.xlsx"), str(history), today_str="2026-07-01")
+
+    assert result is None
+    assert "not found" in caplog.text

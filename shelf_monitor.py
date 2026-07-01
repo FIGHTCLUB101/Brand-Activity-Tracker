@@ -19,7 +19,7 @@ Setup (one-time):
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
 
-import os, json, glob, shutil, smtplib, ssl, re
+import os, json, glob, shutil, smtplib, ssl, re, logging
 import pandas as pd
 from datetime import date, datetime
 from email.mime.multipart import MIMEMultipart
@@ -63,21 +63,35 @@ RANK_THRESHOLD      = cfg["alert_rules"]["rank_change_threshold"]
 GOAT_KEYWORD        = cfg["alert_rules"]["goat_brand_keyword"]
 GOAT_SKUS           = cfg["goat_skus"]
 
+LOG_PATH = os.path.join(SCRIPT_DIR, "shelf_monitor.log")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    handlers=[
+        logging.FileHandler(LOG_PATH, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+
 os.makedirs(HISTORY_FOLDER, exist_ok=True)
 
 # ─────────────────────────────────────────────
 # STEP 1 — Archive today's scrape
 # ─────────────────────────────────────────────
-def archive_todays_scrape():
-    today_str = date.today().strftime("%Y-%m-%d")
-    dest = os.path.join(HISTORY_FOLDER, f"{today_str}.xlsx")
+def archive_todays_scrape(goatlife_output, history_folder, today_str=None):
+    if today_str is None:
+        today_str = date.today().strftime("%Y-%m-%d")
+    dest = os.path.join(history_folder, f"{today_str}.xlsx")
 
-    if not os.path.exists(GOATLIFE_OUTPUT):
-        print(f"❌ Scrape output not found: {GOATLIFE_OUTPUT}", flush=True)
+    if not os.path.exists(goatlife_output):
+        logging.error(f"❌ Scrape output not found: {goatlife_output}")
         return None
 
-    shutil.copy2(GOATLIFE_OUTPUT, dest)
-    print(f"✅ Archived → {dest}", flush=True)
+    if os.path.exists(dest):
+        logging.warning(f"⚠️  Today's archive already exists at {dest}, overwriting")
+
+    shutil.copy2(goatlife_output, dest)
+    logging.info(f"✅ Archived → {dest}")
     return dest
 
 
@@ -604,7 +618,7 @@ def main():
     print("="*60 + "\n", flush=True)
 
     # 1. Archive
-    archived = archive_todays_scrape()
+    archived = archive_todays_scrape(GOATLIFE_OUTPUT, HISTORY_FOLDER)
 
     # 2. Load two most recent
     df_new, df_old, new_date, old_date = load_two_most_recent()
