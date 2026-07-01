@@ -119,3 +119,87 @@ def test_detect_changes_matches_goat_keyword_case_insensitively():
 
     assert len(changes["goat_displaced"]) == 1
     assert changes["goat_displaced"][0]["was"] == "Goat Life Mocha Marvel"
+
+
+def _row(city, locality, rank, name, price):
+    return {"City": city, "Locality": locality, "Rank": rank,
+            "Product Name": name, "Selling Price": price}
+
+
+def test_snapshot_keyed_by_product_name():
+    df = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    snap = sm.build_shelf_snapshot(df)
+    assert snap[("Mumbai", "Bandra", "GOAT Life Mocha Marvel")]["rank"] == 1
+    assert snap[("Mumbai", "Bandra", "GOAT Life Mocha Marvel")]["price"] == 119.0
+
+
+def test_insertion_does_not_cascade_false_positives():
+    # Old week: 3 products at ranks 5, 6, 7.
+    df_old = pd.DataFrame([
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+        _row("Mumbai", "Bandra", 6, "Quaker Rolled Oats", "86"),
+        _row("Mumbai", "Bandra", 7, "Saffola Masala Oats", "199"),
+    ])
+    # New week: same 3 products still present, unchanged, but a new product
+    # is inserted at rank 5, pushing the other three down by one slot.
+    df_new = pd.DataFrame([
+        _row("Mumbai", "Bandra", 5, "ProOats High Protein", "89"),
+        _row("Mumbai", "Bandra", 6, "Prustlr Discovery Protein Oats", "449"),
+        _row("Mumbai", "Bandra", 7, "Quaker Rolled Oats", "86"),
+        _row("Mumbai", "Bandra", 8, "Saffola Masala Oats", "199"),
+    ])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    # Only the genuinely new product should be reported as new.
+    new_names = {c["product"] for c in changes["new_competitors"]}
+    assert new_names == {"ProOats High Protein"}
+    # Nothing should be reported as gone — all three pre-existing products
+    # are still present, just shifted.
+    assert changes["gone_competitors"] == []
+
+
+def test_rank_moved_detected_above_threshold():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 3, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["rank_moved"]) == 1
+    moved = changes["rank_moved"][0]
+    assert moved["product"] == "Prustlr Discovery Protein Oats"
+    assert moved["old_rank"] == 5
+    assert moved["new_rank"] == 3
+    assert moved["is_goat"] is False
+
+
+def test_rank_moved_not_flagged_below_threshold():
+    # RANK_THRESHOLD from config.json is 1, so a move of exactly 1 rank
+    # should still be flagged; this test uses a 0-rank "move" (no change)
+    # which must never be flagged.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert changes["rank_moved"] == []
+
+
+def test_goat_displaced_still_detected_with_name_keying():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["goat_displaced"]) == 1
+    assert changes["goat_displaced"][0]["was"] == "GOAT Life Mocha Marvel"
+
+
+def test_rank_intrusion_still_detected_with_name_keying():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 4, "GOAT Life Almond Kulfi", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 4, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["rank_intrusions"]) == 1
+    assert changes["rank_intrusions"][0]["intruder"] == "Prustlr Discovery Protein Oats"

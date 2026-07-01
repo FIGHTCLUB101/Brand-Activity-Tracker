@@ -142,7 +142,7 @@ def format_price(value):
 
 def build_shelf_snapshot(df):
     """
-    Returns a dict: {(City, Locality, Rank): {name, price}}
+    Returns a dict: {(City, Locality, Product Name): {rank, price}}
     Only for numeric ranks (skips 'N/A' error rows).
     """
     snap = {}
@@ -151,9 +151,10 @@ def build_shelf_snapshot(df):
             rank = int(row["Rank"])
         except (ValueError, TypeError):
             continue
-        key = (str(row["City"]), str(row["Locality"]), rank)
+        name = str(row["Product Name"]).strip()
+        key = (str(row["City"]), str(row["Locality"]), name)
         snap[key] = {
-            "name": str(row["Product Name"]).strip(),
+            "rank": rank,
             "price": extract_price(row.get("Selling Price")),
         }
     return snap
@@ -170,73 +171,79 @@ def detect_changes(df_new, df_old):
     # Track changes grouped by type
     goat_displaced    = []   # GOAT Life product no longer at expected rank
     goat_recovered    = []   # GOAT Life returned to a rank
-    new_competitors   = []   # Brand new product at a rank slot
-    gone_competitors  = []   # Product disappeared from rank slot
+    new_competitors   = []   # Brand new product, not present last week
+    gone_competitors  = []   # Product present last week, gone this week
     rank_intrusions   = []   # Competitor moved into GOAT's rank zone (1-4)
+    rank_moved        = []   # Any product whose rank shifted >= RANK_THRESHOLD
     price_changes     = []   # Any price change >= threshold
 
     # Cities × localities to count occurrences
     goat_displaced_localities = {}
     rank_intrusion_localities = {}
 
+    goat_keyword_lower = GOAT_KEYWORD.lower()
+
     for key in all_keys:
-        city, locality, rank = key
+        city, locality, name = key
         new_entry = snap_new.get(key)
         old_entry = snap_old.get(key)
 
-        new_name  = new_entry["name"]  if new_entry else None
-        old_name  = old_entry["name"]  if old_entry else None
+        new_rank  = new_entry["rank"]  if new_entry else None
+        old_rank  = old_entry["rank"]  if old_entry else None
         new_price = new_entry["price"] if new_entry else None
         old_price = old_entry["price"] if old_entry else None
 
-        is_goat_rank = rank in [1, 2, 3, 4]
+        name_lower = name.lower()
+        is_goat = goat_keyword_lower in name_lower
+        is_placeholder = name in ("N/A", "Not Available", "Location Error")
 
-        goat_keyword_lower = GOAT_KEYWORD.lower()
-        old_name_lower = old_name.lower() if old_name else ""
-        new_name_lower = new_name.lower() if new_name else ""
+        # --- New product at this locality ---
+        if new_entry and not old_entry and not is_placeholder:
+            new_competitors.append({"city": city, "locality": locality,
+                                    "rank": new_rank, "product": name})
 
-        # --- GOAT Life displacement ---
-        if is_goat_rank and old_name and goat_keyword_lower in old_name_lower:
-            if not new_name or goat_keyword_lower not in new_name_lower:
-                entry = {"city": city, "locality": locality, "rank": rank,
-                         "was": old_name, "now": new_name or "MISSING"}
+        # --- Product disappeared from this locality ---
+        if old_entry and not new_entry and not is_placeholder:
+            gone_competitors.append({"city": city, "locality": locality,
+                                     "rank": old_rank, "product": name})
+
+        # --- Rank movement for a product present in both weeks ---
+        if new_entry and old_entry and new_rank != old_rank and not is_placeholder:
+            if abs(new_rank - old_rank) >= RANK_THRESHOLD:
+                rank_moved.append({"city": city, "locality": locality, "product": name,
+                                   "old_rank": old_rank, "new_rank": new_rank, "is_goat": is_goat})
+
+        # --- GOAT Life displaced from ranks 1-4 ---
+        if not is_placeholder and is_goat and old_entry and old_rank in [1, 2, 3, 4]:
+            if not new_entry or new_rank not in [1, 2, 3, 4]:
+                entry = {"city": city, "locality": locality, "rank": old_rank,
+                         "was": name, "now": (name if new_entry else "MISSING")}
                 goat_displaced.append(entry)
-                k = f"{city}|{rank}"
+                k = f"{city}|{old_rank}"
                 goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
 
-        # --- GOAT Life recovery ---
-        if is_goat_rank and new_name and goat_keyword_lower in new_name_lower:
-            if not old_name or goat_keyword_lower not in old_name_lower:
+        # --- GOAT Life recovered into ranks 1-4 ---
+        if not is_placeholder and is_goat and new_entry and new_rank in [1, 2, 3, 4]:
+            if not old_entry or old_rank not in [1, 2, 3, 4]:
                 goat_recovered.append({"city": city, "locality": locality,
-                                       "rank": rank, "product": new_name})
+                                       "rank": new_rank, "product": name})
 
         # --- Competitor intrusion into ranks 1-4 ---
-        if is_goat_rank and new_name and goat_keyword_lower not in new_name_lower and new_name not in ("N/A", "Not Available", "Location Error"):
-            if not old_name or goat_keyword_lower in old_name_lower:
-                entry = {"city": city, "locality": locality, "rank": rank, "intruder": new_name}
+        if not is_placeholder and not is_goat and new_entry and new_rank in [1, 2, 3, 4]:
+            if not old_entry or old_rank not in [1, 2, 3, 4]:
+                entry = {"city": city, "locality": locality, "rank": new_rank, "intruder": name}
                 rank_intrusions.append(entry)
-                k = f"{new_name[:30]}|{city}"
+                k = f"{name[:30]}|{city}"
                 rank_intrusion_localities[k] = rank_intrusion_localities.get(k, 0) + 1
 
-        # --- New product at this rank ---
-        if new_name and not old_name and new_name not in ("N/A", "Not Available", "Location Error"):
-            new_competitors.append({"city": city, "locality": locality,
-                                    "rank": rank, "product": new_name})
-
-        # --- Product disappeared ---
-        if old_name and not new_name and old_name not in ("N/A", "Not Available", "Location Error"):
-            gone_competitors.append({"city": city, "locality": locality,
-                                     "rank": rank, "product": old_name})
-
         # --- Price change ---
-        if new_price and old_price and abs(new_price - old_price) >= PRICE_THRESHOLD:
-            if new_name and new_name not in ("N/A", "Not Available", "Location Error"):
-                price_changes.append({
-                    "city": city, "locality": locality, "rank": rank,
-                    "product": new_name,
-                    "old_price": old_price, "new_price": new_price,
-                    "change": new_price - old_price,
-                })
+        if new_price and old_price and abs(new_price - old_price) >= PRICE_THRESHOLD and not is_placeholder:
+            price_changes.append({
+                "city": city, "locality": locality, "rank": new_rank,
+                "product": name,
+                "old_price": old_price, "new_price": new_price,
+                "change": new_price - old_price,
+            })
 
     return {
         "goat_displaced": goat_displaced,
@@ -244,6 +251,7 @@ def detect_changes(df_new, df_old):
         "goat_recovered": goat_recovered,
         "rank_intrusions": rank_intrusions,
         "rank_intrusion_localities": rank_intrusion_localities,
+        "rank_moved": rank_moved,
         "new_competitors": new_competitors,
         "gone_competitors": gone_competitors,
         "price_changes": price_changes,
