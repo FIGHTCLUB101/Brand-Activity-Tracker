@@ -195,6 +195,25 @@ def test_goat_displaced_still_detected_with_name_keying():
     assert changes["goat_displaced"][0]["was"] == "GOAT Life Mocha Marvel"
 
 
+def test_goat_moving_within_zone_not_flagged_as_displaced():
+    # GOAT SKU moves from rank 1 to rank 2 — still inside the 1-4 GOAT zone,
+    # so it must NOT be reported as displaced. It should still show up as a
+    # rank movement (RANK_THRESHOLD from config.json is 1, so a 1-rank move
+    # meets the threshold).
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 2, "GOAT Life Mocha Marvel", "119")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert changes["goat_displaced"] == []
+    assert len(changes["rank_moved"]) == 1
+    moved = changes["rank_moved"][0]
+    assert moved["product"] == "GOAT Life Mocha Marvel"
+    assert moved["old_rank"] == 1
+    assert moved["new_rank"] == 2
+    assert moved["is_goat"] is True
+
+
 def test_rank_intrusion_still_detected_with_name_keying():
     df_old = pd.DataFrame([_row("Mumbai", "Bandra", 4, "GOAT Life Almond Kulfi", "119")])
     df_new = pd.DataFrame([_row("Mumbai", "Bandra", 4, "Prustlr Discovery Protein Oats", "449")])
