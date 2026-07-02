@@ -1113,7 +1113,8 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
             raise
         icp_path = os.path.join(SCRIPT_DIR, "localities_master_serviceable.xlsx")
         locality_value = load_locality_value(icp_path) if os.path.exists(icp_path) else {}
-        changes = detect_changes(df_new, df_old, locality_value=locality_value)
+        drop_calendar = load_drop_calendar(os.path.join(SCRIPT_DIR, "drop_calendar.json"))
+        changes = detect_changes(df_new, df_old, locality_value=locality_value, drop_calendar=drop_calendar)
         old_date = os.path.basename(files[-2]).replace(".xlsx", "")
 
     _generate_overview_page(latest_df, latest_week, len(files), goat_skus, changes, old_date, paths["overview"])

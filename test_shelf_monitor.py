@@ -1005,6 +1005,43 @@ def test_generate_dashboard_overview_narrative_prioritizes_by_icp_score(tmp_path
     assert "6 other change" in narrative
 
 
+def test_generate_dashboard_respects_drop_calendar_paused_skus(tmp_path, monkeypatch):
+    # Proves generate_dashboard() loads and passes drop_calendar to detect_changes.
+    # Without the fix, a paused SKU would show as goat_displaced in the dashboard
+    # while the email (which correctly passes drop_calendar) shows all-clear.
+    # This test verifies that paused SKUs are suppressed from the changes detected.
+    monkeypatch.setattr(sm, "SCRIPT_DIR", str(tmp_path))
+
+    # Create drop_calendar.json with a paused SKU
+    drop_calendar_file = tmp_path / "drop_calendar.json"
+    drop_calendar_file.write_text('{"paused_skus": ["GOAT Life Mocha Marvel"]}')
+
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119"),
+        _row("Mumbai", "Bandra", 2, "GOAT Life Oats", "99"),
+    ]).to_excel(history / "2026-06-24.xlsx", index=False)
+    pd.DataFrame([
+        # Mocha Marvel is paused (intentionally pulled from market) - should not
+        # be flagged as displaced in dashboard. Oats still present at rank 2.
+        _row("Mumbai", "Bandra", 2, "GOAT Life Oats", "99"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_output = str(tmp_path / "shelf_dashboard.html")
+    goat_skus = ["GOAT Life Mocha Marvel", "GOAT Life Oats"]
+    sm.generate_dashboard(str(history), goat_skus, dashboard_output)
+
+    html = open(dashboard_output, encoding="utf-8").read()
+    # The paused SKU (Mocha Marvel) should be suppressed from goat_displaced.
+    # The narrative should show all-clear since no active SKU was actually displaced.
+    # If drop_calendar is not passed through, Mocha Marvel would appear as displaced,
+    # causing the narrative to show "disrupted" instead of all-clear.
+    narrative = html.split("<div class=\"narrative\">", 1)[1].split("</div>", 1)[0]
+    assert "✅" in narrative or "GOAT Life holds ranks" in narrative
+    assert "Mocha Marvel" not in narrative  # Paused SKU should not appear in narrative
+
+
 def test_alerts_page_shows_displacement_and_intrusion_with_recurrence(tmp_path):
     history = tmp_path / "hist"
     history.mkdir()
