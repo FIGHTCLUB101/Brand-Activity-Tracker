@@ -62,6 +62,9 @@ PRICE_THRESHOLD     = cfg["alert_rules"]["price_change_threshold_inr"]
 RANK_THRESHOLD      = cfg["alert_rules"]["rank_change_threshold"]
 GOAT_KEYWORD        = cfg["alert_rules"]["goat_brand_keyword"]
 GOAT_SKUS           = cfg["goat_skus"]
+# Must exactly match SEARCH_TERMS[0] in scrape_blinkit_goatlife.py — if these
+# two ever drift, detect_changes() silently filters to an empty frame and
+# reports the entire shelf as "gone" with no error.
 BRAND_SEARCH_TERM   = cfg["search_terms"]["brand"]
 CATEGORY_SEARCH_TERMS = cfg["search_terms"]["category"]
 
