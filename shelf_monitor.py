@@ -19,7 +19,7 @@ Setup (one-time):
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
 
-import os, json, glob, shutil, smtplib, ssl, re, logging
+import os, json, glob, shutil, smtplib, ssl, re, logging, math
 import pandas as pd
 from datetime import date, datetime
 from email.mime.multipart import MIMEMultipart
@@ -396,7 +396,10 @@ def generate_narrative_summary(changes):
     def icp_score_of(entry):
         lv = entry.get("locality_value")
         if lv and lv.get("icp_score") is not None:
-            return lv["icp_score"]
+            score = lv["icp_score"]
+            if isinstance(score, (int, float)) and math.isnan(score):
+                return -1
+            return score
         return -1
 
     name_counts = {}

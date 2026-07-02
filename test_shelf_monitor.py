@@ -690,6 +690,54 @@ def test_generate_narrative_summary_missing_locality_value_is_lowest_priority():
     assert "Yoga Bar" in result[0]
 
 
+def test_generate_narrative_summary_nan_locality_value_is_lowest_priority():
+    # load_locality_value() (Workstream B) reads icp_score off a pandas row
+    # via .get(...), which yields NaN (a float, not None) for unmatched
+    # localities. A NaN-scored entry must never beat a real score, even
+    # when it appears first in the list (NaN comparisons in max() are
+    # always False, so an unguarded NaN could otherwise "stick" as champion).
+    changes = {
+        "goat_displaced": [],
+        "rank_intrusions": [
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": float("nan"), "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}},
+            {"city": "Mumbai", "locality": "Andheri", "rank": 2,
+             "intruder": "Yoga Bar Golden Oats",
+             "locality_value": {"icp_score": 22.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+        ],
+        "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    assert "Yoga Bar" in result[0]
+
+
+def test_generate_narrative_summary_ties_broken_by_name_frequency():
+    # When two entries share the same icp_score, the more frequently
+    # recurring product name (across this week's threat entries) wins
+    # the lead sentence.
+    changes = {
+        "goat_displaced": [],
+        "rank_intrusions": [
+            {"city": "Chennai", "locality": "Adyar", "rank": 4,
+             "intruder": "Yoga Bar Golden Oats",
+             "locality_value": {"icp_score": 50.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": 50.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+            {"city": "Mumbai", "locality": "Andheri", "rank": 2,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": 50.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+        ],
+        "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    # Prustlr recurs twice (Bangalore + Mumbai) vs Yoga Bar's single
+    # occurrence, so Prustlr must win the tie despite Yoga Bar appearing
+    # first in the list.
+    assert "Prustlr" in result[0]
+
+
 def test_generate_narrative_summary_includes_other_count():
     changes = {
         "goat_displaced": [
