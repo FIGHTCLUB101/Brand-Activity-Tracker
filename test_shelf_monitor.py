@@ -512,3 +512,39 @@ def test_not_serviceable_locality_excluded_from_gone_events():
 
     assert changes["goat_displaced"] == []
     assert changes["gone_competitors"] == []
+
+
+def test_price_change_fires_on_percent_threshold_below_rupee_floor():
+    # ₹69 -> ₹59 is a ₹10 change (below the ₹20 floor) but ~14.5%... use a
+    # clearer case: ₹69 -> ₹58 is a ₹11 change, ~15.9% — above the 15%
+    # threshold, below the ₹20 rupee floor. Must still fire.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 3, "GOAT Life Choco Hazelnut", "69")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 3, "GOAT Life Choco Hazelnut", "58")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["price_changes"]) == 1
+    assert changes["price_changes"][0]["change"] == -11.0
+
+
+def test_price_change_fires_on_rupee_threshold_below_percent_floor():
+    # ₹599 -> ₹574 is a ₹25 change (above the ₹20 floor) but ~4.2% (below
+    # the 15% threshold). Must still fire on the rupee floor alone.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 6, "The Organic Cosmos Signature High Protein Oats", "599")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 6, "The Organic Cosmos Signature High Protein Oats", "574")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert len(changes["price_changes"]) == 1
+    assert changes["price_changes"][0]["change"] == -25.0
+
+
+def test_price_change_does_not_fire_below_both_thresholds():
+    # ₹599 -> ₹590 is a ₹9 change (below ₹20) and ~1.5% (below 15%). Neither
+    # threshold met — must not fire.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 6, "The Organic Cosmos Signature High Protein Oats", "599")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 6, "The Organic Cosmos Signature High Protein Oats", "590")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert changes["price_changes"] == []

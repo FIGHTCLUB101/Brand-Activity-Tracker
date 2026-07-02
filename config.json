@@ -8,6 +8,7 @@
 
     "alert_rules": {
         "price_change_threshold_inr": 20,
+        "price_change_threshold_pct": 15,
         "rank_change_threshold": 1,
         "goat_expected_ranks": [1, 2, 3, 4],
         "goat_brand_keyword": "GOAT Life"

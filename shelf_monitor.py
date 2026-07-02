@@ -59,6 +59,7 @@ GMAIL_SENDER        = cfg["gmail"]["sender_email"]
 GMAIL_APP_PASSWORD  = cfg["gmail"]["app_password"]
 RECIPIENTS          = cfg["gmail"]["recipients"]
 PRICE_THRESHOLD     = cfg["alert_rules"]["price_change_threshold_inr"]
+PRICE_THRESHOLD_PCT = cfg["alert_rules"]["price_change_threshold_pct"]
 RANK_THRESHOLD      = cfg["alert_rules"]["rank_change_threshold"]
 GOAT_KEYWORD        = cfg["alert_rules"]["goat_brand_keyword"]
 GOAT_SKUS           = cfg["goat_skus"]
@@ -297,8 +298,12 @@ def detect_changes(df_new, df_old):
                 k = f"{name[:30]}|{city}"
                 rank_intrusion_localities[k] = rank_intrusion_localities.get(k, 0) + 1
 
-        # --- Price change ---
-        if new_price and old_price and abs(new_price - old_price) >= PRICE_THRESHOLD and not is_placeholder:
+        # --- Price change (flat rupee OR percentage, whichever fires first) ---
+        price_change_abs = abs(new_price - old_price) if (new_price and old_price) else 0
+        price_change_pct = (price_change_abs / old_price * 100) if old_price else 0
+        if new_price and old_price and not is_placeholder and (
+            price_change_abs >= PRICE_THRESHOLD or price_change_pct >= PRICE_THRESHOLD_PCT
+        ):
             price_changes.append({
                 "city": city, "locality": locality, "rank": new_rank,
                 "product": name,
