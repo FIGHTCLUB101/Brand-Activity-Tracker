@@ -751,7 +751,8 @@ def main():
     # 3. Compare
     if df_new is not None:
         logging.info("\n🔍 Detecting changes...")
-        changes = detect_changes(df_new, df_old)
+        drop_calendar = load_drop_calendar(os.path.join(SCRIPT_DIR, "drop_calendar.json"))
+        changes = detect_changes(df_new, df_old, drop_calendar=drop_calendar)
 
         logging.info(f"  GOAT rank disruptions : {len(changes['goat_displaced'])}")
         logging.info(f"  Competitor intrusions : {len(changes['rank_intrusions'])}")
