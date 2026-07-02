@@ -602,6 +602,20 @@ def test_load_drop_calendar_parses_paused_skus(tmp_path):
     assert result == {"GOAT Life High Protein Overnight Instant Oats Almond Kulfi"}
 
 
+def test_load_drop_calendar_returns_empty_set_and_warns_on_malformed_json(tmp_path, caplog):
+    # A hand-edited drop_calendar.json with a JSON syntax error (e.g. trailing
+    # comma) must not take down the whole weekly run — fall back to no active
+    # pauses and log a warning so the problem is visible.
+    calendar_file = tmp_path / "drop_calendar.json"
+    calendar_file.write_text('{"paused_skus": ["GOAT Life Mocha Marvel",]}', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        result = sm.load_drop_calendar(str(calendar_file))
+
+    assert result == set()
+    assert "Failed to parse" in caplog.text
+
+
 def test_drop_calendar_suppresses_goat_displaced():
     df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
     df_new = pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")])

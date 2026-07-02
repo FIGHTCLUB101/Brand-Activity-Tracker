@@ -236,12 +236,21 @@ def load_locality_value(icp_file_path):
 
 def load_drop_calendar(path):
     """Returns the set of SKU names currently between drops, or an empty
-    set if the file doesn't exist (no active pauses is the default state)."""
+    set if the file doesn't exist or can't be parsed (no active pauses is
+    the safe default — a malformed hand-edited file must not take down the
+    whole weekly run, just disable suppression for that run)."""
     if not os.path.exists(path):
         return set()
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    return set(data.get("paused_skus", []))
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return set(data.get("paused_skus", []))
+    except Exception:
+        logging.warning(
+            f"⚠️  Failed to parse {path} — treating as no active drop pauses. "
+            "Check the file for a JSON syntax error or unexpected structure."
+        )
+        return set()
 
 
 def detect_changes(df_new, df_old, locality_value=None, drop_calendar=None):
