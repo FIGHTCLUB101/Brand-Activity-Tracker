@@ -162,11 +162,26 @@ def build_shelf_snapshot(df):
     return snap
 
 
-def detect_changes(df_new, df_old):
+def _filter_to_brand_search(df, label):
     # An empty scrape (e.g. a week with zero rows) can produce a DataFrame
-    # with no columns at all, so guard the filter on column presence.
-    df_new_brand = df_new[df_new["Search Term"] == BRAND_SEARCH_TERM] if "Search Term" in df_new.columns else df_new
-    df_old_brand = df_old[df_old["Search Term"] == BRAND_SEARCH_TERM] if "Search Term" in df_old.columns else df_old
+    # with no columns at all, so guard the filter on column presence. A
+    # non-empty frame missing the column is unexpected (corrupted write,
+    # wrong file loaded, column renamed elsewhere) — warn so it's visible
+    # in the logs instead of silently treating every row as brand-search.
+    if "Search Term" not in df.columns:
+        if not df.empty:
+            logging.warning(
+                f"⚠️  {label} data has {len(df)} rows but no 'Search Term' column — "
+                "treating all rows as brand-search data. Expected for pre-category-search "
+                "archives; unexpected otherwise and worth investigating."
+            )
+        return df
+    return df[df["Search Term"] == BRAND_SEARCH_TERM]
+
+
+def detect_changes(df_new, df_old):
+    df_new_brand = _filter_to_brand_search(df_new, "new")
+    df_old_brand = _filter_to_brand_search(df_old, "old")
     snap_new = build_shelf_snapshot(df_new_brand)
     snap_old = build_shelf_snapshot(df_old_brand)
 

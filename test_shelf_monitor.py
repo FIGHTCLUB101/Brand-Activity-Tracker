@@ -389,6 +389,34 @@ def test_detect_changes_ignores_category_search_rows():
     assert changes_mixed["gone_competitors"] == changes_brand_only["gone_competitors"]
 
 
+def test_detect_changes_warns_when_nonempty_frame_missing_search_term(caplog):
+    # A non-empty frame missing "Search Term" is unexpected (corrupted write,
+    # wrong file loaded, column renamed elsewhere) and should be logged loudly
+    # even though detection still proceeds by treating all rows as brand-search.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_old = df_old.drop(columns=["Search Term"])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = df_new.drop(columns=["Search Term"])
+
+    with caplog.at_level(logging.WARNING):
+        sm.detect_changes(df_new, df_old)
+
+    assert "no 'Search Term' column" in caplog.text
+
+
+def test_detect_changes_no_warning_for_empty_frame_missing_search_term(caplog):
+    # An empty scrape (zero rows) legitimately produces a DataFrame with no
+    # columns at all. This is expected weekly behavior, not a bug, so it
+    # should stay silent rather than log a warning every time.
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([])
+
+    with caplog.at_level(logging.WARNING):
+        sm.detect_changes(df_new, df_old)
+
+    assert "no 'Search Term' column" not in caplog.text
+
+
 def test_goat_displaced_now_label_does_not_repeat_same_name():
     # When a GOAT product is pushed out of ranks 1-4 but is still listed
     # (just at a worse rank), the old "now" label repeated the exact same
