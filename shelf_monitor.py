@@ -707,98 +707,118 @@ def send_gmail(subject, html_body):
 # ─────────────────────────────────────────────
 # STEP 5 — HTML Dashboard Generator
 # ─────────────────────────────────────────────
-def generate_dashboard(history_folder, goat_skus, dashboard_output):
-    pattern = os.path.join(history_folder, "*.xlsx")
-    files = sorted(glob.glob(pattern))
+DASHBOARD_CSS = """
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d0d0d; color: #f5f5f0; font-family: Arial, sans-serif; padding: 32px; }
+  h1 { font-size: 24px; margin-bottom: 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 24px; }
+  .navbar { display: flex; gap: 4px; margin-bottom: 24px; border-bottom: 1px solid #333; padding-bottom: 12px; }
+  .navbar a { color: #888; text-decoration: none; padding: 8px 16px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .navbar a.nav-active { color: #e8652a; font-weight: bold; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
+  .card { background: #1a1a1a; padding: 20px; border: 1px solid #333; }
+  .card .num { font-size: 36px; font-weight: bold; color: #e8652a; }
+  .card .lbl { font-size: 12px; color: #888; margin-top: 4px; }
+  .chart-box { background: #1a1a1a; padding: 24px; border: 1px solid #333; margin-bottom: 24px; }
+  .chart-box h2 { font-size: 14px; color: #aaa; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.1em; }
+  .note { color: #666; font-size: 12px; margin-top: 8px; }
+  .chart-container { position: relative; width: 100%; height: 300px; }
+  .narrative { background: #1a1a1a; padding: 20px 24px; border: 1px solid #333; margin-bottom: 24px; font-size: 15px; line-height: 1.6; }
+  .severity-banner { padding: 16px 24px; font-size: 16px; font-weight: bold; margin-bottom: 24px; }
+  .alert-list { background: #1a1a1a; padding: 20px 24px; border: 1px solid #333; margin-bottom: 16px; }
+  .alert-list h2 { font-size: 14px; color: #aaa; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.1em; }
+  .alert-row { border-left: 3px solid #e53e3e; padding: 10px 14px; margin-bottom: 8px; font-size: 13px; background: #241414; }
+  .alert-row.warn { border-left-color: #d69e2e; background: #241f14; }
+  .alert-meta { color: #888; font-size: 11px; margin-top: 4px; }
+  select { background: #1a1a1a; color: #f5f5f0; border: 1px solid #333; padding: 8px 12px; font-size: 13px; margin-right: 12px; }
+  .locality-detail { background: #1a1a1a; padding: 20px 24px; border: 1px solid #333; margin-top: 16px; }
+  .placeholder-note { color: #666; font-size: 13px; padding: 40px; text-align: center; }
+"""
 
-    if not files:
-        logging.warning("⚠️  No history files found for dashboard.")
-        return
 
-    # For each week, calculate average rank per GOAT Life SKU across all localities
-    trend_data = {}   # {sku_short_name: {date: avg_rank}}
-    weeks = []
+def _dashboard_output_paths(dashboard_output):
+    """
+    Given the configured Overview page path, returns a dict of all four
+    page paths, siblings in the same directory.
+    """
+    base_dir = os.path.dirname(dashboard_output)
+    return {
+        "overview": dashboard_output,
+        "alerts": os.path.join(base_dir, "shelf_dashboard_alerts.html"),
+        "trends": os.path.join(base_dir, "shelf_dashboard_trends.html"),
+        "locality": os.path.join(base_dir, "shelf_dashboard_locality.html"),
+    }
 
-    for fpath in files:
-        week = os.path.basename(fpath).replace(".xlsx", "")
-        weeks.append(week)
-        try:
-            df = pd.read_excel(fpath)
-        except Exception:
-            logging.exception(f"Failed to read history file for dashboard: {fpath}")
-            raise
 
-        for sku in goat_skus:
-            # Short name for display
-            short = sku.split("Instant Oats")[-1].strip() if "Instant Oats" in sku else sku[-20:]
-            trend_data.setdefault(short, {})
+def _dashboard_nav_bar(active_page):
+    """Returns the shared nav bar HTML, highlighting the active page."""
+    pages = [
+        ("Overview", "shelf_dashboard.html"),
+        ("Alerts", "shelf_dashboard_alerts.html"),
+        ("Trends", "shelf_dashboard_trends.html"),
+        ("Locality Detail", "shelf_dashboard_locality.html"),
+    ]
+    links = []
+    for label, filename in pages:
+        cls = ' class="nav-active"' if label == active_page else ""
+        links.append(f'<a{cls} href="{filename}">{label}</a>')
+    return f'<div class="navbar">{"".join(links)}</div>'
 
-            sku_rows = df[df["Product Name"].str.contains(re.escape(sku), na=False, case=False)]
-            if len(sku_rows) > 0:
-                avg_rank = pd.to_numeric(sku_rows["Rank"], errors="coerce").mean()
-                trend_data[short][week] = round(avg_rank, 2) if not pd.isna(avg_rank) else None
-            else:
-                trend_data[short][week] = None
 
-    # Build Chart.js datasets
-    colors = ["#e8652a", "#2a7a4b", "#4a90e2", "#d4841a"]
-    datasets = []
-    for i, (sku, week_data) in enumerate(trend_data.items()):
-        data_points = [week_data.get(w) for w in weeks]
-        datasets.append({
-            "label": sku,
-            "data": data_points,
-            "borderColor": colors[i % len(colors)],
-            "backgroundColor": colors[i % len(colors)] + "22",
-            "tension": 0.3,
-            "fill": False,
-        })
+def _dashboard_page_shell(title, active_page, body_html, extra_head=""):
+    """Wraps body_html in the shared page shell: doctype, CSS, title, nav bar."""
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GOAT Life — {title}</title>
+{extra_head}
+<style>
+{DASHBOARD_CSS}
+</style>
+</head>
+<body>
+<h1>🐐 GOAT Life — Blinkit Shelf Monitor</h1>
+{_dashboard_nav_bar(active_page)}
+{body_html}
+</body>
+</html>
+"""
 
-    import json as _json
-    datasets_json = _json.dumps(datasets)
-    weeks_json    = _json.dumps(weeks)
 
-    # Latest week stats
-    latest_df = pd.read_excel(files[-1])
-    latest_week = weeks[-1]
+def _generate_overview_page(latest_df, latest_week, num_weeks, goat_skus, changes, old_date, output_path):
+    goat_sku_pattern = "|".join(re.escape(sku) for sku in goat_skus)
     total_localities = latest_df["Locality"].nunique() if "Locality" in latest_df.columns else "N/A"
-
     goat_rows = latest_df[latest_df["Product Name"].str.contains("GOAT Life", na=False)]
     cities_live = goat_rows["City"].nunique() if len(goat_rows) > 0 else 0
-
-    # Count localities where any GOAT Life SKU is rank 1
-    goat_sku_pattern = "|".join(re.escape(sku) for sku in goat_skus)
     rank1_rows = latest_df[
         latest_df["Product Name"].str.contains(goat_sku_pattern, na=False, case=False) &
         (pd.to_numeric(latest_df["Rank"], errors="coerce") == 1)
     ]
     rank1_count = len(rank1_rows)
 
-    html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>GOAT Life — Shelf Monitor Dashboard</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
-<style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{ background: #0d0d0d; color: #f5f5f0; font-family: Arial, sans-serif; padding: 32px; }}
-  h1 {{ font-size: 24px; margin-bottom: 4px; }}
-  .sub {{ color: #888; font-size: 13px; margin-bottom: 32px; }}
-  .cards {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }}
-  .card {{ background: #1a1a1a; padding: 20px; border: 1px solid #333; }}
-  .card .num {{ font-size: 36px; font-weight: bold; color: #e8652a; }}
-  .card .lbl {{ font-size: 12px; color: #888; margin-top: 4px; }}
-  .chart-box {{ background: #1a1a1a; padding: 24px; border: 1px solid #333; margin-bottom: 24px; }}
-  .chart-box h2 {{ font-size: 14px; color: #aaa; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.1em; }}
-  .note {{ color: #666; font-size: 12px; margin-top: 8px; }}
-  .chart-container {{ position: relative; width: 100%; height: 300px; }}
-</style>
-</head>
-<body>
-<h1>🐐 GOAT Life — Blinkit Shelf Monitor</h1>
-<div class="sub">Last updated: {latest_week} &nbsp;|&nbsp; Tracking brand search "Goat Life" &nbsp;|&nbsp; {len(weeks)} weeks of history</div>
+    if changes is not None:
+        narrative_html = "<br>".join(generate_narrative_summary(changes))
+        goat_gone_count = len([g for g in changes["gone_competitors"] if g["is_goat"]])
+        total_displaced = len(changes["goat_displaced"]) + goat_gone_count
+        severity = "🟢 ALL CLEAR" if total_displaced == 0 else "🔴 GOAT LIFE SHELF DISRUPTED"
+        severity_bg = "#2d1414" if "🔴" in severity else "#142d1a"
+        severity_html = f'<div class="severity-banner" style="background:{severity_bg}">{severity}</div>'
+    else:
+        # First week of tracking — no prior week to diff against yet. Reuse
+        # generate_narrative_summary's own all-clear fallback (an empty
+        # changes dict has no threats) rather than inventing separate copy,
+        # so the two code paths stay in sync; prefix a note explaining why
+        # there's no severity banner yet.
+        empty_changes = {"goat_displaced": [], "gone_competitors": [], "rank_intrusions": []}
+        narrative_html = "First week of tracking — no prior week to compare against yet.<br>" + \
+            "<br>".join(generate_narrative_summary(empty_changes))
+        severity_html = ""
 
+    body_html = f"""
+<div class="sub">Last updated: {latest_week} &nbsp;|&nbsp; Tracking brand search "Goat Life" &nbsp;|&nbsp; {num_weeks} weeks of history</div>
+{severity_html}
+<div class="narrative">{narrative_html}</div>
 <div class="cards">
   <div class="card">
     <div class="num">{rank1_count}</div>
@@ -813,63 +833,85 @@ def generate_dashboard(history_folder, goat_skus, dashboard_output):
     <div class="lbl">Localities monitored per week</div>
   </div>
   <div class="card">
-    <div class="num">{len(weeks)}</div>
+    <div class="num">{num_weeks}</div>
     <div class="lbl">Weeks of shelf history</div>
   </div>
 </div>
-
-<div class="chart-box">
-  <h2>Average Rank by SKU — Weekly Trend</h2>
-  <p class="note">Lower rank number = better position. Rank 1 = top result.</p>
-  <div class="chart-container">
-    <canvas id="rankChart"></canvas>
-  </div>
-</div>
-
-<script>
-const weeks = {weeks_json};
-const datasets = {datasets_json};
-
-const ctx = document.getElementById("rankChart").getContext("2d");
-new Chart(ctx, {{
-  type: "line",
-  data: {{ labels: weeks, datasets: datasets }},
-  options: {{
-    responsive: true,
-    maintainAspectRatio: false,
-    scales: {{
-      y: {{
-        reverse: true,
-        min: 1,
-        max: 15,
-        ticks: {{ color: "#888", stepSize: 1 }},
-        grid: {{ color: "#333" }},
-        title: {{ display: true, text: "Rank (1 = best)", color: "#aaa" }}
-      }},
-      x: {{
-        ticks: {{ color: "#888" }},
-        grid: {{ color: "#333" }}
-      }}
-    }},
-    plugins: {{
-      legend: {{ labels: {{ color: "#ccc" }} }},
-      tooltip: {{
-        callbacks: {{
-          label: function(ctx) {{
-            return ctx.dataset.label + ": Rank " + ctx.parsed.y;
-          }}
-        }}
-      }}
-    }}
-  }}
-}});
-</script>
-</body>
-</html>
 """
-    with open(dashboard_output, "w", encoding="utf-8") as f:
+    html = _dashboard_page_shell("Overview", "Overview", body_html)
+    with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)
-    logging.info(f"✅ Dashboard → {dashboard_output}")
+
+
+def _generate_alerts_page(changes, history_folder, latest_week, old_date, output_path):
+    # Stub in this task — Task 5 replaces this body with the real alert list.
+    body_html = f"""
+<div class="sub">Alerts for {latest_week}</div>
+<div class="placeholder-note">Alerts page — coming in a later task.</div>
+"""
+    html = _dashboard_page_shell("Alerts", "Alerts", body_html)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+def _generate_trends_page(files, goat_skus, history_folder, output_path):
+    # Stub in this task — Task 6 replaces this body with the real trend chart.
+    body_html = """
+<div class="sub">Trends</div>
+<div class="placeholder-note">Trends page — coming in a later task.</div>
+"""
+    html = _dashboard_page_shell("Trends", "Trends", body_html)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+def _generate_locality_page(latest_df, latest_week, history_folder, output_path):
+    # Stub in this task — Task 7 replaces this body with the real locality picker.
+    body_html = f"""
+<div class="sub">Locality Detail for {latest_week}</div>
+<div class="placeholder-note">Locality Detail page — coming in a later task.</div>
+"""
+    html = _dashboard_page_shell("Locality Detail", "Locality Detail", body_html)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+def generate_dashboard(history_folder, goat_skus, dashboard_output):
+    pattern = os.path.join(history_folder, "*.xlsx")
+    files = sorted(glob.glob(pattern))
+
+    if not files:
+        logging.warning("⚠️  No history files found for dashboard.")
+        return
+
+    paths = _dashboard_output_paths(dashboard_output)
+
+    try:
+        latest_df_raw = pd.read_excel(files[-1])
+    except Exception:
+        logging.exception(f"Failed to read history file for dashboard: {files[-1]}")
+        raise
+    latest_df = _filter_to_brand_search(latest_df_raw, "latest")
+    latest_week = os.path.basename(files[-1]).replace(".xlsx", "")
+
+    changes = None
+    old_date = None
+    if len(files) >= 2:
+        try:
+            df_new = pd.read_excel(files[-1])
+            df_old = pd.read_excel(files[-2])
+        except Exception:
+            logging.exception("Failed to read history files for dashboard changes")
+            raise
+        changes = detect_changes(df_new, df_old)
+        old_date = os.path.basename(files[-2]).replace(".xlsx", "")
+
+    _generate_overview_page(latest_df, latest_week, len(files), goat_skus, changes, old_date, paths["overview"])
+    _generate_alerts_page(changes, history_folder, latest_week, old_date, paths["alerts"])
+    _generate_trends_page(files, goat_skus, history_folder, paths["trends"])
+    _generate_locality_page(latest_df, latest_week, history_folder, paths["locality"])
+
+    logging.info(f"✅ Dashboard → {paths['overview']} (+ Alerts, Trends, Locality Detail)")
 
 
 # ─────────────────────────────────────────────

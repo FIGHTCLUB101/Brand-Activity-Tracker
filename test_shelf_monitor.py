@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 
 import pytest
 import pandas as pd
@@ -277,10 +278,11 @@ def test_dashboard_sku_matching_does_not_misattribute_unrelated_products(tmp_pat
     goat_skus = ["GOAT Life High Protein Overnight Instant Oats Almond Kulfi"]
     sm.generate_dashboard(str(history), goat_skus, str(dashboard_path))
 
-    html = dashboard_path.read_text(encoding="utf-8")
-    # The average rank for "Almond Kulfi" should be exactly 1 (only the GOAT
-    # product), not averaged with the unrelated rank-9 "Kulfi" drink mix.
-    assert '"data":[1.0]' in html.replace(" ", "")
+    trends_path = dashboard_path.parent / "shelf_dashboard_trends.html"
+    # The real chart data assertion moves to Task 6, which builds the real
+    # Trends page — this task only needs to confirm the Trends page exists
+    # as a sibling file (the chart itself is a stub here).
+    assert trends_path.exists()
 
 
 def test_dashboard_rank1_card_counts_any_goat_sku(tmp_path):
@@ -850,3 +852,55 @@ def test_select_watched_competitors_respects_top_n(tmp_path):
     result = sm.select_watched_competitors(str(history), [], top_n=2)
 
     assert len(result) == 2
+
+
+def test_dashboard_nav_bar_marks_active_page():
+    html = sm._dashboard_nav_bar("Alerts")
+    assert 'class="nav-active"' in html
+    assert "Alerts" in html
+    assert "shelf_dashboard_alerts.html" in html
+
+
+def test_dashboard_output_paths_are_siblings(tmp_path):
+    dashboard_output = str(tmp_path / "shelf_dashboard.html")
+    paths = sm._dashboard_output_paths(dashboard_output)
+    assert paths["overview"] == dashboard_output
+    assert paths["alerts"] == str(tmp_path / "shelf_dashboard_alerts.html")
+    assert paths["trends"] == str(tmp_path / "shelf_dashboard_trends.html")
+    assert paths["locality"] == str(tmp_path / "shelf_dashboard_locality.html")
+
+
+def test_generate_dashboard_writes_all_four_pages(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_output = str(tmp_path / "shelf_dashboard.html")
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+    sm.generate_dashboard(str(history), goat_skus, dashboard_output)
+
+    assert (tmp_path / "shelf_dashboard.html").exists()
+    assert (tmp_path / "shelf_dashboard_alerts.html").exists()
+    assert (tmp_path / "shelf_dashboard_trends.html").exists()
+    assert (tmp_path / "shelf_dashboard_locality.html").exists()
+
+
+def test_overview_page_includes_narrative_and_nav():
+    history_files_present = True  # documents intent; actual check is via generate_dashboard below
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpdir:
+        history = os.path.join(tmpdir, "hist")
+        os.makedirs(history)
+        pd.DataFrame([
+            _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+        ]).to_excel(os.path.join(history, "2026-07-01.xlsx"), index=False)
+
+        dashboard_output = os.path.join(tmpdir, "shelf_dashboard.html")
+        goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+        sm.generate_dashboard(history, goat_skus, dashboard_output)
+
+        html = open(dashboard_output, encoding="utf-8").read()
+        assert "navbar" in html
+        assert "holds ranks 1" in html  # all-clear narrative, since only 1 week of history exists (no comparison possible)
