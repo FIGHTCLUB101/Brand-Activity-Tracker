@@ -584,3 +584,46 @@ def test_goat_displaced_locality_value_is_none_when_unmatched():
     changes = sm.detect_changes(df_new, df_old)
 
     assert changes["goat_displaced"][0]["locality_value"] is None
+
+
+def test_load_drop_calendar_returns_empty_set_when_file_missing(tmp_path):
+    result = sm.load_drop_calendar(str(tmp_path / "does_not_exist.json"))
+    assert result == set()
+
+
+def test_load_drop_calendar_parses_paused_skus(tmp_path):
+    calendar_file = tmp_path / "drop_calendar.json"
+    calendar_file.write_text(json.dumps({
+        "paused_skus": ["GOAT Life High Protein Overnight Instant Oats Almond Kulfi"]
+    }), encoding="utf-8")
+
+    result = sm.load_drop_calendar(str(calendar_file))
+
+    assert result == {"GOAT Life High Protein Overnight Instant Oats Almond Kulfi"}
+
+
+def test_drop_calendar_suppresses_goat_displaced():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old, drop_calendar={"GOAT Life Mocha Marvel"})
+
+    assert changes["goat_displaced"] == []
+
+
+def test_drop_calendar_suppresses_goat_gone_competitor():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 8, "GOAT Life High Protein Overnight Instant Oats Almond Kulfi", "119")])
+    df_new = pd.DataFrame([])
+
+    changes = sm.detect_changes(df_new, df_old, drop_calendar={"GOAT Life High Protein Overnight Instant Oats Almond Kulfi"})
+
+    assert changes["gone_competitors"] == []
+
+
+def test_drop_calendar_does_not_suppress_unrelated_sku():
+    df_old = pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old, drop_calendar={"GOAT Life Choco Hazelnut"})
+
+    assert len(changes["goat_displaced"]) == 1

@@ -234,7 +234,17 @@ def load_locality_value(icp_file_path):
     return result
 
 
-def detect_changes(df_new, df_old, locality_value=None):
+def load_drop_calendar(path):
+    """Returns the set of SKU names currently between drops, or an empty
+    set if the file doesn't exist (no active pauses is the default state)."""
+    if not os.path.exists(path):
+        return set()
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return set(data.get("paused_skus", []))
+
+
+def detect_changes(df_new, df_old, locality_value=None, drop_calendar=None):
     df_new_brand = _filter_to_brand_search(df_new, "new")
     df_old_brand = _filter_to_brand_search(df_old, "old")
     snap_new = build_shelf_snapshot(df_new_brand)
@@ -242,6 +252,7 @@ def detect_changes(df_new, df_old, locality_value=None):
 
     ns_new = not_serviceable_localities(df_new_brand)
     locality_value = locality_value or {}
+    drop_calendar = drop_calendar or set()
 
     all_keys_new = set(snap_new.keys())
     all_keys_old = set(snap_old.keys())
@@ -287,9 +298,10 @@ def detect_changes(df_new, df_old, locality_value=None):
 
         # --- Product disappeared from this locality ---
         if old_entry and not new_entry and not is_placeholder:
-            gone_competitors.append({"city": city, "locality": locality,
-                                     "rank": old_rank, "product": name, "is_goat": is_goat,
-                                     "locality_value": loc_value})
+            if not (is_goat and name in drop_calendar):
+                gone_competitors.append({"city": city, "locality": locality,
+                                         "rank": old_rank, "product": name, "is_goat": is_goat,
+                                         "locality_value": loc_value})
 
         # --- Rank movement for a product present in both weeks ---
         if new_entry and old_entry and new_rank != old_rank and not is_placeholder:
@@ -300,12 +312,13 @@ def detect_changes(df_new, df_old, locality_value=None):
         # --- GOAT Life displaced from ranks 1-4 ---
         if not is_placeholder and is_goat and old_entry and old_rank in [1, 2, 3, 4]:
             if not new_entry or new_rank not in [1, 2, 3, 4]:
-                now_label = f"Still listed, now rank {new_rank}" if new_entry else "MISSING"
-                entry = {"city": city, "locality": locality, "rank": old_rank,
-                         "was": name, "now": now_label, "locality_value": loc_value}
-                goat_displaced.append(entry)
-                k = f"{city}|{old_rank}"
-                goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
+                if name not in drop_calendar:
+                    now_label = f"Still listed, now rank {new_rank}" if new_entry else "MISSING"
+                    entry = {"city": city, "locality": locality, "rank": old_rank,
+                             "was": name, "now": now_label, "locality_value": loc_value}
+                    goat_displaced.append(entry)
+                    k = f"{city}|{old_rank}"
+                    goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
 
         # --- GOAT Life recovered into ranks 1-4 ---
         if not is_placeholder and is_goat and new_entry and new_rank in [1, 2, 3, 4]:
