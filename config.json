@@ -13,6 +13,11 @@
         "goat_brand_keyword": "GOAT Life"
     },
 
+    "search_terms": {
+        "brand": "Goat Life",
+        "category": ["high protein oats"]
+    },
+
     "goat_skus": [
         "GOAT Life High Protein Overnight Instant Oats Mocha Marvel",
         "GOAT Life High Protein Overnight Instant Oats Choco-Nut Crunch",

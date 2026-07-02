@@ -62,6 +62,8 @@ PRICE_THRESHOLD     = cfg["alert_rules"]["price_change_threshold_inr"]
 RANK_THRESHOLD      = cfg["alert_rules"]["rank_change_threshold"]
 GOAT_KEYWORD        = cfg["alert_rules"]["goat_brand_keyword"]
 GOAT_SKUS           = cfg["goat_skus"]
+BRAND_SEARCH_TERM   = cfg["search_terms"]["brand"]
+CATEGORY_SEARCH_TERMS = cfg["search_terms"]["category"]
 
 LOG_PATH = os.path.join(SCRIPT_DIR, "shelf_monitor.log")
 logging.basicConfig(
@@ -161,8 +163,12 @@ def build_shelf_snapshot(df):
 
 
 def detect_changes(df_new, df_old):
-    snap_new = build_shelf_snapshot(df_new)
-    snap_old = build_shelf_snapshot(df_old)
+    # An empty scrape (e.g. a week with zero rows) can produce a DataFrame
+    # with no columns at all, so guard the filter on column presence.
+    df_new_brand = df_new[df_new["Search Term"] == BRAND_SEARCH_TERM] if "Search Term" in df_new.columns else df_new
+    df_old_brand = df_old[df_old["Search Term"] == BRAND_SEARCH_TERM] if "Search Term" in df_old.columns else df_old
+    snap_new = build_shelf_snapshot(df_new_brand)
+    snap_old = build_shelf_snapshot(df_old_brand)
 
     all_keys_new = set(snap_new.keys())
     all_keys_old = set(snap_old.keys())

@@ -108,11 +108,13 @@ def test_format_price_decimal():
 def test_detect_changes_matches_goat_keyword_case_insensitively():
     df_old = pd.DataFrame([
         {"City": "Mumbai", "Locality": "Bandra", "Rank": 1,
-         "Product Name": "Goat Life Mocha Marvel", "Selling Price": "119"},
+         "Product Name": "Goat Life Mocha Marvel", "Selling Price": "119",
+         "Search Term": "Goat Life"},
     ])
     df_new = pd.DataFrame([
         {"City": "Mumbai", "Locality": "Bandra", "Rank": 1,
-         "Product Name": "Prustlr Discovery Protein Oats", "Selling Price": "449"},
+         "Product Name": "Prustlr Discovery Protein Oats", "Selling Price": "449",
+         "Search Term": "Goat Life"},
     ])
 
     changes = sm.detect_changes(df_new, df_old)
@@ -121,9 +123,10 @@ def test_detect_changes_matches_goat_keyword_case_insensitively():
     assert changes["goat_displaced"][0]["was"] == "Goat Life Mocha Marvel"
 
 
-def _row(city, locality, rank, name, price):
+def _row(city, locality, rank, name, price, search_term="Goat Life"):
     return {"City": city, "Locality": locality, "Rank": rank,
-            "Product Name": name, "Selling Price": price}
+            "Product Name": name, "Selling Price": price,
+            "Search Term": search_term}
 
 
 def test_snapshot_keyed_by_product_name():
@@ -352,6 +355,38 @@ def test_goat_product_going_fully_missing_counts_toward_severity():
 
     assert "GOAT LIFE SHELF DISRUPTED" in html
     assert '<div class="num" style="color:#e53e3e">1</div>' in html
+
+
+def test_detect_changes_ignores_category_search_rows():
+    # A category-search row for an unrelated product at the same locality
+    # must not affect brand-search detection at all — same output with or
+    # without it present.
+    df_old_brand_only = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119"),
+    ])
+    df_new_brand_only = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449"),
+    ])
+
+    # Category-search row present only in last week's category-search poll
+    # (a completely normal week-to-week fluctuation for an unrelated search
+    # term — build_shelf_snapshot keys on (City, Locality, Product Name), so
+    # this row never shares a key with a brand-search row; the only way it
+    # can leak into brand-only detection is via presence/absence diffing,
+    # e.g. being wrongly reported as a "gone competitor"). This must not
+    # register as a change against the brand-search shelf at all.
+    category_row_old = _row("Mumbai", "Bandra", 1, "Yogabar High Protein Oats", "199",
+                             search_term="high protein oats")
+
+    df_old_mixed = pd.concat([df_old_brand_only, pd.DataFrame([category_row_old])], ignore_index=True)
+    df_new_mixed = df_new_brand_only
+
+    changes_brand_only = sm.detect_changes(df_new_brand_only, df_old_brand_only)
+    changes_mixed = sm.detect_changes(df_new_mixed, df_old_mixed)
+
+    assert changes_mixed["goat_displaced"] == changes_brand_only["goat_displaced"]
+    assert changes_mixed["new_competitors"] == changes_brand_only["new_competitors"]
+    assert changes_mixed["gone_competitors"] == changes_brand_only["gone_competitors"]
 
 
 def test_goat_displaced_now_label_does_not_repeat_same_name():
