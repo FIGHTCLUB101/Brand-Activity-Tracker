@@ -904,3 +904,55 @@ def test_overview_page_includes_narrative_and_nav():
         html = open(dashboard_output, encoding="utf-8").read()
         assert "navbar" in html
         assert "holds ranks 1" in html  # all-clear narrative, since only 1 week of history exists (no comparison possible)
+
+
+def test_generate_dashboard_overview_narrative_prioritizes_by_icp_score(tmp_path, monkeypatch):
+    # Proves generate_dashboard() actually loads and wires locality_value
+    # into detect_changes() (Task 4 built the wiring, this test locks it
+    # in). Without the wiring, generate_narrative_summary would fall back
+    # to pure frequency tie-breaking and would lead with "Product B" (it
+    # is displaced twice vs. "Product A" displaced once). With a real ICP
+    # fixture present at SCRIPT_DIR, Product A's locality (Bangalore/BTM
+    # Layout) has a high icp_score and must win the lead sentence instead.
+    monkeypatch.setattr(sm, "SCRIPT_DIR", str(tmp_path))
+
+    icp_file = tmp_path / "localities_master_serviceable.xlsx"
+    pd.DataFrame([
+        {"AREA": "BTM Layout, Bangalore", "ADDRESS": "Bangalore",
+         "icp_score": 90.0, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"},
+    ]).to_excel(icp_file, index=False)
+
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 1, "GOAT Life Product A", "119"),
+        _row("Mumbai", "Bandra", 1, "GOAT Life Product B", "119"),
+        _row("Delhi", "CP", 1, "GOAT Life Product B", "119"),
+    ]).to_excel(history / "2026-06-24.xlsx", index=False)
+    pd.DataFrame([
+        # Product A stays listed but drops out of the top 4 (no rank-1-4
+        # competitor takes its place) — this fires exactly one
+        # goat_displaced event for Bangalore, with no tied rank_intrusion
+        # candidate, so the icp_score comparison below is unambiguous.
+        _row("Bangalore", "BTM Layout", 5, "GOAT Life Product A", "119"),
+        _row("Mumbai", "Bandra", 1, "Competitor Y", "129"),
+        _row("Delhi", "CP", 1, "Competitor Z", "129"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_output = str(tmp_path / "shelf_dashboard.html")
+    goat_skus = ["GOAT Life Product A", "GOAT Life Product B"]
+    sm.generate_dashboard(str(history), goat_skus, dashboard_output)
+
+    html = open(dashboard_output, encoding="utf-8").read()
+    # Product B was displaced twice (higher frequency) vs. Product A once,
+    # so frequency-only tie-breaking would lead with Product B. The lead
+    # sentence must instead name Product A, whose locality carries the
+    # higher icp_score, and must carry the GO-locality verdict note that
+    # only appears when locality_value was actually threaded through.
+    narrative = html.split("<div class=\"narrative\">", 1)[1].split("</div>", 1)[0]
+    assert "GOAT Life Product A" in narrative
+    assert "GO locality" in narrative
+    # The other (lower-value) events are summarized, not named — confirming
+    # Product B never became the lead sentence.
+    assert "GOAT Life Product B" not in narrative
+    assert "6 other change" in narrative
