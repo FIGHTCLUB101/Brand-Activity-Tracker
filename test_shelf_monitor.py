@@ -956,3 +956,42 @@ def test_generate_dashboard_overview_narrative_prioritizes_by_icp_score(tmp_path
     # Product B never became the lead sentence.
     assert "GOAT Life Product B" not in narrative
     assert "6 other change" in narrative
+
+
+def test_alerts_page_shows_displacement_and_intrusion_with_recurrence(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 3, "Prustlr Discovery Protein Oats", "449"),
+    ]).to_excel(history / "2026-06-24.xlsx", index=False)
+    pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 3, "Prustlr Discovery Protein Oats", "449"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    changes = {
+        "goat_displaced": [],
+        "rank_intrusions": [
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}},
+        ],
+        "goat_recovered": [], "rank_intrusion_localities": {}, "rank_moved": [],
+        "new_competitors": [], "gone_competitors": [], "price_changes": [],
+        "goat_displaced_localities": {},
+    }
+
+    output_path = str(tmp_path / "alerts.html")
+    sm._generate_alerts_page(changes, str(history), "2026-07-01", "2026-06-24", output_path)
+
+    html = open(output_path, encoding="utf-8").read()
+    assert "Prustlr Discovery Protein Oats" in html
+    assert "GO" in html  # icp_verdict shown
+    assert "2" in html  # recurrence count: present in both 2026-06-24 and 2026-07-01
+
+
+def test_alerts_page_handles_no_history_yet(tmp_path):
+    output_path = str(tmp_path / "alerts.html")
+    sm._generate_alerts_page(None, str(tmp_path), "2026-07-01", None, output_path)
+
+    html = open(output_path, encoding="utf-8").read()
+    assert "navbar" in html

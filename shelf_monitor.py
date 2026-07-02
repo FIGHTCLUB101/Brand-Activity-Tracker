@@ -844,10 +844,62 @@ def _generate_overview_page(latest_df, latest_week, num_weeks, goat_skus, change
 
 
 def _generate_alerts_page(changes, history_folder, latest_week, old_date, output_path):
-    # Stub in this task — Task 5 replaces this body with the real alert list.
-    body_html = f"""
+    if changes is None:
+        body_html = f"""
 <div class="sub">Alerts for {latest_week}</div>
-<div class="placeholder-note">Alerts page — coming in a later task.</div>
+<div class="placeholder-note">First week of tracking — need a second week of history before comparisons start.</div>
+"""
+        html = _dashboard_page_shell("Alerts", "Alerts", body_html)
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write(html)
+        return
+
+    rows = []
+
+    for item in changes["goat_displaced"]:
+        recur = historical_recurrence(history_folder, item["city"], item["locality"], item["was"], "goat_displaced")
+        lv = item.get("locality_value")
+        verdict = f' | {lv["icp_verdict"]} ({lv["gtm_action"]})' if lv else ""
+        rows.append(
+            f'<div class="alert-row">🔴 <strong>{item["was"][:40]}</strong> displaced in {item["city"]} '
+            f'({item["locality"]}){verdict}<div class="alert-meta">{recur} of the last 4 weeks still displaced</div></div>'
+        )
+
+    for item in changes["rank_intrusions"]:
+        recur = historical_recurrence(history_folder, item["city"], item["locality"], item["intruder"], "rank_intrusions")
+        lv = item.get("locality_value")
+        verdict = f' | {lv["icp_verdict"]} ({lv["gtm_action"]})' if lv else ""
+        rows.append(
+            f'<div class="alert-row warn">🟡 <strong>{item["intruder"][:40]}</strong> intruded in {item["city"]} '
+            f'({item["locality"]}){verdict}<div class="alert-meta">{recur} of the last 4 weeks present here</div></div>'
+        )
+
+    for item in changes["price_changes"]:
+        direction = "▼" if item["change"] < 0 else "▲"
+        rows.append(
+            f'<div class="alert-row warn">💰 <strong>{item["product"][:40]}</strong> {direction}₹{format_price(abs(item["change"]))} '
+            f'in {item["city"]} (₹{format_price(item["old_price"])} → ₹{format_price(item["new_price"])})</div>'
+        )
+
+    for item in changes["new_competitors"]:
+        if GOAT_KEYWORD.lower() not in item["product"].lower():
+            rows.append(f'<div class="alert-row warn">🆕 <strong>{item["product"][:40]}</strong> appeared in {item["city"]} ({item["locality"]})</div>')
+
+    for item in changes["gone_competitors"]:
+        css = "alert-row" if item["is_goat"] else "alert-row warn"
+        rows.append(f'<div class="{css}">🚪 <strong>{item["product"][:40]}</strong> no longer listed in {item["city"]} ({item["locality"]})</div>')
+
+    if not rows:
+        rows_html = '<div class="placeholder-note">No changes detected this week.</div>'
+    else:
+        rows_html = "".join(rows)
+
+    body_html = f"""
+<div class="sub">Alerts comparing {old_date} → {latest_week}</div>
+<div class="alert-list">
+  <h2>This Week's Changes</h2>
+  {rows_html}
+</div>
 """
     html = _dashboard_page_shell("Alerts", "Alerts", body_html)
     with open(output_path, "w", encoding="utf-8") as f:
