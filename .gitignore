@@ -3,6 +3,9 @@ config.secrets.json
 *.log
 shelf_history/
 shelf_dashboard.html
+shelf_dashboard_alerts.html
+shelf_dashboard_trends.html
+shelf_dashboard_locality.html
 blinkit_goatlife_data.xlsx
 magicbricks_combined.xlsx
 localities_master_serviceable.xlsx
