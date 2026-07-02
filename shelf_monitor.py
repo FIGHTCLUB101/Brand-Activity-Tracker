@@ -989,10 +989,95 @@ new Chart(ctx, {{
 
 
 def _generate_locality_page(latest_df, latest_week, history_folder, output_path):
-    # Stub in this task — Task 7 replaces this body with the real locality picker.
+    icp_path = os.path.join(SCRIPT_DIR, "localities_master_serviceable.xlsx")
+    locality_value = load_locality_value(icp_path) if os.path.exists(icp_path) else {}
+
+    def _native_or_none(value):
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        return str(value)
+
+    locality_data = {}
+    for (city, locality), group in latest_df.groupby(["City", "Locality"]):
+        products = []
+        for _, row in group.sort_values("Rank", key=lambda s: pd.to_numeric(s, errors="coerce")).iterrows():
+            try:
+                rank = int(row["Rank"])
+            except (ValueError, TypeError):
+                continue
+            products.append({
+                "rank": rank,
+                "product": str(row["Product Name"]).strip(),
+                "price": row.get("Selling Price"),
+            })
+        lv = locality_value.get((city, locality))
+        icp_context = None
+        if lv:
+            icp_context = {
+                "icp_score": _native_or_none(lv.get("icp_score")),
+                "icp_verdict": _native_or_none(lv.get("icp_verdict")),
+                "gtm_action": _native_or_none(lv.get("gtm_action")),
+            }
+        locality_data.setdefault(city, {})[locality] = {"products": products, "icp": icp_context}
+
+    import json as _json
+    locality_data_json = _json.dumps(locality_data)
+    cities = sorted(locality_data.keys())
+    city_options = "".join(f'<option value="{c}">{c}</option>' for c in cities)
+
     body_html = f"""
-<div class="sub">Locality Detail for {latest_week}</div>
-<div class="placeholder-note">Locality Detail page — coming in a later task.</div>
+<div class="sub">Locality Detail — {latest_week}</div>
+<div>
+  <select id="citySelect"><option value="">Select a city…</option>{city_options}</select>
+  <select id="localitySelect"><option value="">Select a locality…</option></select>
+</div>
+<div class="locality-detail" id="localityResult">
+  <div class="placeholder-note">Pick a city and locality above to see its current shelf snapshot.</div>
+</div>
+<script>
+const localityData = {locality_data_json};
+const citySelect = document.getElementById("citySelect");
+const localitySelect = document.getElementById("localitySelect");
+const resultDiv = document.getElementById("localityResult");
+
+citySelect.addEventListener("change", function() {{
+  const city = citySelect.value;
+  localitySelect.innerHTML = '<option value="">Select a locality…</option>';
+  resultDiv.innerHTML = '<div class="placeholder-note">Pick a locality above to see its current shelf snapshot.</div>';
+  if (city && localityData[city]) {{
+    Object.keys(localityData[city]).sort().forEach(function(loc) {{
+      const opt = document.createElement("option");
+      opt.value = loc;
+      opt.textContent = loc;
+      localitySelect.appendChild(opt);
+    }});
+  }}
+}});
+
+localitySelect.addEventListener("change", function() {{
+  const city = citySelect.value;
+  const locality = localitySelect.value;
+  if (!city || !locality) return;
+  const entry = localityData[city][locality] || {{ products: [], icp: null }};
+  let html = "<h2>" + locality + ", " + city + "</h2>";
+  if (entry.icp) {{
+    html += '<div class="alert-meta">ICP score: ' + (entry.icp.icp_score !== null ? entry.icp.icp_score : "N/A") +
+            ' | Verdict: ' + (entry.icp.icp_verdict || "N/A") +
+            ' | GTM: ' + (entry.icp.gtm_action || "N/A") + '</div>';
+  }}
+  if (entry.products.length === 0) {{
+    html += '<div class="placeholder-note">No products recorded for this locality.</div>';
+  }} else {{
+    entry.products.forEach(function(p) {{
+      html += '<div class="alert-row" style="border-left-color:#4a90e2;background:#141c24;">' +
+              'Rank ' + p.rank + ': <strong>' + p.product + '</strong> — ' + (p.price || 'N/A') + '</div>';
+    }});
+  }}
+  resultDiv.innerHTML = html;
+}});
+</script>
 """
     html = _dashboard_page_shell("Locality Detail", "Locality Detail", body_html)
     with open(output_path, "w", encoding="utf-8") as f:

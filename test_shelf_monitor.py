@@ -1042,3 +1042,54 @@ def test_alerts_page_handles_no_history_yet(tmp_path):
 
     html = open(output_path, encoding="utf-8").read()
     assert "navbar" in html
+
+
+def test_locality_page_embeds_per_locality_json_and_filter_controls(tmp_path):
+    latest_df = pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+        _row("Mumbai", "Bandra", 3, "Prustlr Discovery Protein Oats", "449"),
+    ])
+
+    output_path = str(tmp_path / "locality.html")
+    sm._generate_locality_page(latest_df, "2026-07-01", str(tmp_path), output_path)
+
+    html = open(output_path, encoding="utf-8").read()
+    assert "citySelect" in html
+    assert "localitySelect" in html
+    assert "Bangalore" in html
+    assert "BTM Layout" in html
+    assert "navbar" in html
+
+
+def test_locality_page_embeds_icp_context_with_native_json_types(tmp_path, monkeypatch):
+    latest_df = pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+    ])
+    icp_path = tmp_path / "localities_master_serviceable.xlsx"
+    pd.DataFrame([
+        {"AREA": "BTM Layout, Bangalore", "ADDRESS": "Bangalore",
+         "icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"},
+    ]).to_excel(icp_path, index=False)
+    monkeypatch.setattr(sm, "SCRIPT_DIR", str(tmp_path))
+
+    output_path = str(tmp_path / "locality.html")
+    sm._generate_locality_page(latest_df, "2026-07-01", str(tmp_path), output_path)
+
+    html = open(output_path, encoding="utf-8").read()
+    assert "PUSH-NOW" in html
+    assert "74.7" in html
+    # json.dumps must not have raised — this line only matters as proof the
+    # page actually finished writing, since a numpy-type TypeError would
+    # have crashed before this file was ever created.
+    assert os.path.exists(output_path)
+
+
+def test_locality_page_handles_missing_icp_file(tmp_path):
+    # No localities_master_serviceable.xlsx at SCRIPT_DIR — must not crash,
+    # must render the page without ICP context.
+    latest_df = pd.DataFrame([
+        _row("Bangalore", "BTM Layout", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+    ])
+    output_path = str(tmp_path / "locality.html")
+    sm._generate_locality_page(latest_df, "2026-07-01", str(tmp_path), output_path)
+    assert os.path.exists(output_path)
