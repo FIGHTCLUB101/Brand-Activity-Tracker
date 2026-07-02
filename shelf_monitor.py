@@ -205,11 +205,21 @@ def _filter_to_brand_search(df, label):
     return df[df["Search Term"] == BRAND_SEARCH_TERM]
 
 
+def not_serviceable_localities(df):
+    """Returns {(City, Locality)} for rows the scraper marked Not Serviceable."""
+    if "Product Name" not in df.columns:
+        return set()
+    ns = df[df["Product Name"] == "Not Serviceable"]
+    return set(zip(ns["City"], ns["Locality"]))
+
+
 def detect_changes(df_new, df_old):
     df_new_brand = _filter_to_brand_search(df_new, "new")
     df_old_brand = _filter_to_brand_search(df_old, "old")
     snap_new = build_shelf_snapshot(df_new_brand)
     snap_old = build_shelf_snapshot(df_old_brand)
+
+    ns_new = not_serviceable_localities(df_new_brand)
 
     all_keys_new = set(snap_new.keys())
     all_keys_old = set(snap_old.keys())
@@ -232,6 +242,9 @@ def detect_changes(df_new, df_old):
 
     for key in all_keys:
         city, locality, name = key
+
+        if (city, locality) in ns_new:
+            continue
         new_entry = snap_new.get(key)
         old_entry = snap_old.get(key)
 

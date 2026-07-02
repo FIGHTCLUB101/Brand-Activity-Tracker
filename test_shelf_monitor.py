@@ -474,3 +474,41 @@ def test_track_category_presence_ignores_brand_search_rows():
     result = sm.track_category_presence(df, "high protein oats", goat_skus)
 
     assert ("Mumbai", "Bandra") not in result
+
+
+def test_not_serviceable_localities_finds_marked_rows():
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", "N/A", "Not Serviceable", "N/A"),
+        _row("Mumbai", "Andheri", 1, "GOAT Life Mocha Marvel", "119"),
+    ])
+
+    result = sm.not_serviceable_localities(df)
+
+    assert result == {("Mumbai", "Bandra")}
+
+
+def test_not_serviceable_localities_handles_empty_dataframe():
+    # pd.DataFrame([]) has zero columns, not just zero rows — a naive
+    # df["Product Name"] lookup would raise KeyError. This scenario is
+    # real: several existing tests pass an empty DataFrame as df_new to
+    # simulate a zero-row week, and detect_changes must not crash on it.
+    result = sm.not_serviceable_localities(pd.DataFrame([]))
+    assert result == set()
+
+
+def test_not_serviceable_locality_excluded_from_gone_events():
+    # A locality that goes Not Serviceable this week must not generate a
+    # false "gone" event for products that were present there last week —
+    # there's no real data to compare, so no comparison should happen.
+    df_old = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119"),
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+    ])
+    df_new = pd.DataFrame([
+        _row("Mumbai", "Bandra", "N/A", "Not Serviceable", "N/A"),
+    ])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert changes["goat_displaced"] == []
+    assert changes["gone_competitors"] == []
