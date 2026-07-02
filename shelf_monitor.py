@@ -206,6 +206,41 @@ def _filter_to_brand_search(df, label):
     return df[df["Search Term"] == BRAND_SEARCH_TERM]
 
 
+def historical_recurrence(history_folder, city, locality, product, event_type, weeks=4):
+    """
+    Counts how many of the last `weeks` archived weeks show the given
+    condition holding true for (city, locality, product) — checked against
+    each week's raw snapshot directly, not detect_changes()'s transition
+    events (which only fire once, on entry, and would undercount a
+    persisting condition to 1).
+      - event_type="rank_intrusions": product present at ranks 1-4
+      - event_type="goat_displaced": product NOT present at ranks 1-4
+        (i.e. still displaced that week)
+    Returns 0 if fewer than 2 archived files exist in the lookback window.
+    """
+    pattern = os.path.join(history_folder, "*.xlsx")
+    files = sorted(glob.glob(pattern))[-weeks:]
+    if len(files) < 2:
+        return 0
+
+    count = 0
+    for fpath in files:
+        try:
+            df = pd.read_excel(fpath)
+        except Exception:
+            continue
+        df_brand = _filter_to_brand_search(df, "history")
+        snap = build_shelf_snapshot(df_brand)
+        entry = snap.get((city, locality, product))
+        if event_type == "rank_intrusions":
+            if entry is not None and entry["rank"] in [1, 2, 3, 4]:
+                count += 1
+        elif event_type == "goat_displaced":
+            if entry is None or entry["rank"] not in [1, 2, 3, 4]:
+                count += 1
+    return count
+
+
 def not_serviceable_localities(df):
     """Returns {(City, Locality)} for rows the scraper marked Not Serviceable."""
     if "Product Name" not in df.columns:

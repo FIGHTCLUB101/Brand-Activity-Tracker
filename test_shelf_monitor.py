@@ -754,3 +754,50 @@ def test_generate_narrative_summary_includes_other_count():
     result = sm.generate_narrative_summary(changes)
     assert len(result) == 2
     assert "1 other change" in result[1]
+
+
+def test_historical_recurrence_returns_zero_with_insufficient_history(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")]).to_excel(
+        history / "2026-07-01.xlsx", index=False)
+
+    result = sm.historical_recurrence(str(history), "Mumbai", "Bandra",
+                                       "Prustlr Discovery Protein Oats", "rank_intrusions")
+    assert result == 0
+
+
+def test_historical_recurrence_counts_consecutive_intrusion_weeks(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    # Week 1: Prustlr not in the zone. Weeks 2-4: Prustlr sits at rank 3
+    # every week — a real 3-week-running intrusion, not a fresh one each time.
+    pd.DataFrame([
+        _row("Mumbai", "Bandra", 3, "GOAT Life Choco Hazelnut", "69"),
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+    ]).to_excel(history / "2026-06-24.xlsx", index=False)
+    for date in ["2026-07-01", "2026-07-08", "2026-07-15"]:
+        pd.DataFrame([
+            _row("Mumbai", "Bandra", 3, "Prustlr Discovery Protein Oats", "449"),
+        ]).to_excel(history / f"{date}.xlsx", index=False)
+
+    result = sm.historical_recurrence(str(history), "Mumbai", "Bandra",
+                                       "Prustlr Discovery Protein Oats", "rank_intrusions", weeks=4)
+    assert result == 3
+
+
+def test_historical_recurrence_counts_consecutive_displaced_weeks(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    # Week 1: GOAT Mocha Marvel is at rank 1. Weeks 2-3: it's missing
+    # entirely from this locality — still displaced both weeks.
+    pd.DataFrame([_row("Mumbai", "Bandra", 1, "GOAT Life Mocha Marvel", "119")]).to_excel(
+        history / "2026-07-01.xlsx", index=False)
+    pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")]).to_excel(
+        history / "2026-07-08.xlsx", index=False)
+    pd.DataFrame([_row("Mumbai", "Bandra", 1, "Prustlr Discovery Protein Oats", "449")]).to_excel(
+        history / "2026-07-15.xlsx", index=False)
+
+    result = sm.historical_recurrence(str(history), "Mumbai", "Bandra",
+                                       "GOAT Life Mocha Marvel", "goat_displaced", weeks=3)
+    assert result == 2
