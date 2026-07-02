@@ -214,13 +214,34 @@ def not_serviceable_localities(df):
     return set(zip(ns["City"], ns["Locality"]))
 
 
-def detect_changes(df_new, df_old):
+def load_locality_value(icp_file_path):
+    """
+    Returns {(City, Locality): {"icp_score": float, "icp_verdict": str,
+    "gtm_action": str}} parsed from the ICP dataset. AREA is split the same
+    way the scraper derives its own Locality field ("BTM Layout, Bangalore"
+    -> "BTM Layout"), so the join key matches without transformation.
+    """
+    df = pd.read_excel(icp_file_path)
+    result = {}
+    for _, row in df.iterrows():
+        area = str(row["AREA"]).split(",")[0].strip()
+        city = str(row["ADDRESS"])
+        result[(city, area)] = {
+            "icp_score": row.get("icp_score"),
+            "icp_verdict": row.get("icp_verdict"),
+            "gtm_action": row.get("gtm_action"),
+        }
+    return result
+
+
+def detect_changes(df_new, df_old, locality_value=None):
     df_new_brand = _filter_to_brand_search(df_new, "new")
     df_old_brand = _filter_to_brand_search(df_old, "old")
     snap_new = build_shelf_snapshot(df_new_brand)
     snap_old = build_shelf_snapshot(df_old_brand)
 
     ns_new = not_serviceable_localities(df_new_brand)
+    locality_value = locality_value or {}
 
     all_keys_new = set(snap_new.keys())
     all_keys_old = set(snap_old.keys())
@@ -257,6 +278,7 @@ def detect_changes(df_new, df_old):
         name_lower = name.lower()
         is_goat = goat_keyword_lower in name_lower
         is_placeholder = name in ("N/A", "Not Available", "Location Error")
+        loc_value = locality_value.get((city, locality))
 
         # --- New product at this locality ---
         if new_entry and not old_entry and not is_placeholder:
@@ -266,7 +288,8 @@ def detect_changes(df_new, df_old):
         # --- Product disappeared from this locality ---
         if old_entry and not new_entry and not is_placeholder:
             gone_competitors.append({"city": city, "locality": locality,
-                                     "rank": old_rank, "product": name, "is_goat": is_goat})
+                                     "rank": old_rank, "product": name, "is_goat": is_goat,
+                                     "locality_value": loc_value})
 
         # --- Rank movement for a product present in both weeks ---
         if new_entry and old_entry and new_rank != old_rank and not is_placeholder:
@@ -279,7 +302,7 @@ def detect_changes(df_new, df_old):
             if not new_entry or new_rank not in [1, 2, 3, 4]:
                 now_label = f"Still listed, now rank {new_rank}" if new_entry else "MISSING"
                 entry = {"city": city, "locality": locality, "rank": old_rank,
-                         "was": name, "now": now_label}
+                         "was": name, "now": now_label, "locality_value": loc_value}
                 goat_displaced.append(entry)
                 k = f"{city}|{old_rank}"
                 goat_displaced_localities[k] = goat_displaced_localities.get(k, 0) + 1
@@ -293,7 +316,8 @@ def detect_changes(df_new, df_old):
         # --- Competitor intrusion into ranks 1-4 ---
         if not is_placeholder and not is_goat and new_entry and new_rank in [1, 2, 3, 4]:
             if not old_entry or old_rank not in [1, 2, 3, 4]:
-                entry = {"city": city, "locality": locality, "rank": new_rank, "intruder": name}
+                entry = {"city": city, "locality": locality, "rank": new_rank, "intruder": name,
+                         "locality_value": loc_value}
                 rank_intrusions.append(entry)
                 k = f"{name[:30]}|{city}"
                 rank_intrusion_localities[k] = rank_intrusion_localities.get(k, 0) + 1

@@ -548,3 +548,39 @@ def test_price_change_does_not_fire_below_both_thresholds():
     changes = sm.detect_changes(df_new, df_old)
 
     assert changes["price_changes"] == []
+
+
+def test_load_locality_value_parses_icp_data(tmp_path):
+    icp_file = tmp_path / "icp.xlsx"
+    pd.DataFrame([
+        {"AREA": "BTM Layout, Bangalore", "ADDRESS": "Bangalore",
+         "icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"},
+        {"AREA": "Attibele, Bangalore", "ADDRESS": "Bangalore",
+         "icp_score": 35.5, "icp_verdict": "WAIT", "gtm_action": "HOLD"},
+    ]).to_excel(icp_file, index=False)
+
+    result = sm.load_locality_value(str(icp_file))
+
+    assert result[("Bangalore", "BTM Layout")]["icp_score"] == 74.7
+    assert result[("Bangalore", "BTM Layout")]["icp_verdict"] == "GO"
+    assert result[("Bangalore", "BTM Layout")]["gtm_action"] == "PUSH-NOW"
+    assert result[("Bangalore", "Attibele")]["icp_verdict"] == "WAIT"
+
+
+def test_goat_displaced_gets_locality_value_when_matched():
+    df_old = pd.DataFrame([_row("Bangalore", "BTM Layout", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Bangalore", "BTM Layout", 1, "Prustlr Discovery Protein Oats", "449")])
+    locality_value = {("Bangalore", "BTM Layout"): {"icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}}
+
+    changes = sm.detect_changes(df_new, df_old, locality_value=locality_value)
+
+    assert changes["goat_displaced"][0]["locality_value"] == {"icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}
+
+
+def test_goat_displaced_locality_value_is_none_when_unmatched():
+    df_old = pd.DataFrame([_row("Bangalore", "BTM Layout", 1, "GOAT Life Mocha Marvel", "119")])
+    df_new = pd.DataFrame([_row("Bangalore", "BTM Layout", 1, "Prustlr Discovery Protein Oats", "449")])
+
+    changes = sm.detect_changes(df_new, df_old)
+
+    assert changes["goat_displaced"][0]["locality_value"] is None
