@@ -641,3 +641,68 @@ def test_drop_calendar_does_not_suppress_unrelated_sku():
     changes = sm.detect_changes(df_new, df_old, drop_calendar={"GOAT Life Choco Hazelnut"})
 
     assert len(changes["goat_displaced"]) == 1
+
+
+def test_generate_narrative_summary_all_clear():
+    changes = {
+        "goat_displaced": [], "rank_intrusions": [], "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    assert len(result) == 1
+    assert "holds ranks 1" in result[0]
+
+
+def test_generate_narrative_summary_prioritizes_by_icp_score():
+    changes = {
+        "goat_displaced": [],
+        "rank_intrusions": [
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}},
+            {"city": "Mumbai", "locality": "Andheri", "rank": 2,
+             "intruder": "Yoga Bar Golden Oats",
+             "locality_value": {"icp_score": 22.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+        ],
+        "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    assert "Prustlr" in result[0]
+    assert "Bangalore" in result[0]
+    assert "GO" in result[0]
+
+
+def test_generate_narrative_summary_missing_locality_value_is_lowest_priority():
+    changes = {
+        "goat_displaced": [],
+        "rank_intrusions": [
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats", "locality_value": None},
+            {"city": "Mumbai", "locality": "Andheri", "rank": 2,
+             "intruder": "Yoga Bar Golden Oats",
+             "locality_value": {"icp_score": 22.0, "icp_verdict": "WAIT", "gtm_action": "HOLD"}},
+        ],
+        "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    # Yoga Bar has a real (if low) icp_score; Prustlr's is missing (-1) —
+    # Yoga Bar must win the lead sentence despite Prustlr appearing first
+    # in the list.
+    assert "Yoga Bar" in result[0]
+
+
+def test_generate_narrative_summary_includes_other_count():
+    changes = {
+        "goat_displaced": [
+            {"city": "Delhi", "locality": "CP", "rank": 2, "was": "GOAT Life Mocha Marvel",
+             "now": "Still listed, now rank 6", "locality_value": {"icp_score": 90.0, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}},
+        ],
+        "rank_intrusions": [
+            {"city": "Bangalore", "locality": "BTM Layout", "rank": 3,
+             "intruder": "Prustlr Discovery Protein Oats",
+             "locality_value": {"icp_score": 74.7, "icp_verdict": "GO", "gtm_action": "PUSH-NOW"}},
+        ],
+        "gone_competitors": [],
+    }
+    result = sm.generate_narrative_summary(changes)
+    assert len(result) == 2
+    assert "1 other change" in result[1]

@@ -373,6 +373,56 @@ def detect_changes(df_new, df_old, locality_value=None, drop_calendar=None):
 # ─────────────────────────────────────────────
 # STEP 4 — Gmail Alert
 # ─────────────────────────────────────────────
+def generate_narrative_summary(changes):
+    """
+    Returns a list of 1-4 plain-language sentence strings summarizing this
+    week's most significant events. Prioritizes goat_displaced and
+    rank_intrusions entries by their locality_value's icp_score (missing/
+    None locality_value is always lowest priority — an unscored locality
+    must never outrank a confirmed high-value one). Ties broken by how
+    often that product name recurs across this week's threat entries.
+    Falls back to a single all-clear sentence when nothing significant
+    happened.
+    """
+    goat_gone = [g for g in changes["gone_competitors"] if g["is_goat"]]
+    threats = list(changes["goat_displaced"]) + list(changes["rank_intrusions"])
+
+    if not threats and not goat_gone:
+        return ["✅ GOAT Life holds ranks 1–4 across all monitored localities. No competitor has moved into your shelf space this week."]
+
+    def product_name_of(entry):
+        return entry.get("was") or entry.get("intruder") or ""
+
+    def icp_score_of(entry):
+        lv = entry.get("locality_value")
+        if lv and lv.get("icp_score") is not None:
+            return lv["icp_score"]
+        return -1
+
+    name_counts = {}
+    for e in threats:
+        name_counts[product_name_of(e)] = name_counts.get(product_name_of(e), 0) + 1
+
+    sentences = []
+    lead = None
+    if threats:
+        lead = max(threats, key=lambda e: (icp_score_of(e), name_counts[product_name_of(e)]))
+        product = product_name_of(lead)
+        city = lead["city"]
+        lv = lead.get("locality_value")
+        verdict_note = f" — a {lv['icp_verdict']} locality" if lv and lv.get("icp_verdict") else ""
+        if "intruder" in lead:
+            sentences.append(f"{product[:40]} intruded into GOAT Life's shelf space in {city}{verdict_note} this week.")
+        else:
+            sentences.append(f"GOAT Life lost shelf position for {product[:40]} in {city}{verdict_note} this week.")
+
+    other_count = len(threats) + len(goat_gone) - (1 if lead is not None else 0)
+    if other_count > 0:
+        sentences.append(f"{other_count} other change{'s' if other_count != 1 else ''} detected this week — see Alerts for details.")
+
+    return sentences
+
+
 def build_email_html(changes, new_date, old_date):
     goat_gone_count = len([g for g in changes["gone_competitors"] if g["is_goat"]])
     total_displaced = len(changes["goat_displaced"]) + goat_gone_count
@@ -384,6 +434,8 @@ def build_email_html(changes, new_date, old_date):
     severity = "🟢 ALL CLEAR" if total_displaced == 0 and total_intrusions == 0 else \
                "🟡 CHANGES DETECTED" if total_displaced == 0 else \
                "🔴 GOAT LIFE SHELF DISRUPTED"
+
+    narrative_html = "<br>".join(generate_narrative_summary(changes))
 
     html = f"""
 <!DOCTYPE html>
@@ -425,6 +477,10 @@ def build_email_html(changes, new_date, old_date):
   </div>
 
   <div class="severity">{severity}</div>
+
+  <div class="section">
+    <p style="font-size:14px; line-height:1.6; margin:0 0 12px 0;">{narrative_html}</p>
+  </div>
 
   <div class="section">
     <div class="stat-row">
