@@ -431,3 +431,46 @@ def test_goat_displaced_now_label_does_not_repeat_same_name():
     assert entry["was"] == "GOAT Life Mocha Marvel"
     assert entry["now"] != entry["was"]
     assert "6" in entry["now"]
+
+
+def test_track_category_presence_finds_goat_sku():
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 3, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119",
+             search_term="high protein oats"),
+        _row("Mumbai", "Bandra", 1, "Yogabar High Protein Oats", "199",
+             search_term="high protein oats"),
+    ])
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+
+    result = sm.track_category_presence(df, "high protein oats", goat_skus)
+
+    assert result[("Mumbai", "Bandra")]["present"] is True
+    assert result[("Mumbai", "Bandra")]["best_rank"] == 3
+
+
+def test_track_category_presence_reports_absence():
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "Yogabar High Protein Oats", "199",
+             search_term="high protein oats"),
+    ])
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+
+    result = sm.track_category_presence(df, "high protein oats", goat_skus)
+
+    assert result[("Mumbai", "Bandra")]["present"] is False
+    assert result[("Mumbai", "Bandra")]["best_rank"] is None
+
+
+def test_track_category_presence_ignores_brand_search_rows():
+    # A brand-search row for the same locality must not leak into the
+    # category tracking — only rows matching the given category_term count.
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+    ])
+    # _row's default search_term is "Goat Life" (brand), not the category term,
+    # since this row is built without passing search_term explicitly.
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+
+    result = sm.track_category_presence(df, "high protein oats", goat_skus)
+
+    assert ("Mumbai", "Bandra") not in result

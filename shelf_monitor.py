@@ -162,6 +162,29 @@ def build_shelf_snapshot(df):
     return snap
 
 
+def track_category_presence(df, category_term, goat_skus):
+    """
+    Returns {(City, Locality): {"present": bool, "best_rank": int | None}}
+    for the given category search term — whether any GOAT SKU appears at
+    all in that locality's results, and if so, its best (lowest) rank.
+    Deliberately simpler than build_shelf_snapshot/detect_changes: no
+    displacement/intrusion semantics, since GOAT doesn't own any expected
+    ranks in a category search the way it does in its own brand search.
+    """
+    df_cat = df[df["Search Term"] == category_term]
+    goat_sku_pattern = "|".join(re.escape(sku) for sku in goat_skus)
+
+    result = {}
+    for (city, locality), group in df_cat.groupby(["City", "Locality"]):
+        goat_rows = group[group["Product Name"].str.contains(goat_sku_pattern, case=False, na=False)]
+        ranks = pd.to_numeric(goat_rows["Rank"], errors="coerce").dropna()
+        if len(ranks) > 0:
+            result[(city, locality)] = {"present": True, "best_rank": int(ranks.min())}
+        else:
+            result[(city, locality)] = {"present": False, "best_rank": None}
+    return result
+
+
 def _filter_to_brand_search(df, label):
     # An empty scrape (e.g. a week with zero rows) can produce a DataFrame
     # with no columns at all, so guard the filter on column presence. A
