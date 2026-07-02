@@ -25,7 +25,7 @@ MAGICBRICKS_FILE = r'C:\Users\singh\Downloads\goatlife_shelf_monitor\magicbricks
 OUTPUT_FILE      = r'C:\Users\singh\Downloads\goatlife_shelf_monitor\blinkit_goatlife_data.xlsx'
 TOP_N            = 50
 
-BRAND = "Goat Life"
+SEARCH_TERMS = ["Goat Life", "high protein oats"]
 
 # ─────────────────────────────────────────────
 def extract_buy_price(price_str):
@@ -237,9 +237,9 @@ def scrape_brand(driver, brand, locality, city):
     return products
 
 # ─────────────────────────────────────────────
-def not_available_row(city, locality, reason="Not Available"):
+def not_available_row(city, locality, search_term, reason="Not Available"):
     return {
-        "City": city, "Locality": locality, "Search Term": BRAND, "Rank": "N/A",
+        "City": city, "Locality": locality, "Search Term": search_term, "Rank": "N/A",
         "Product Name": reason, "Pack Size": "N/A", "Selling Price": "N/A",
         "MRP": "N/A", "Discount %": "N/A", "Stock Left": "N/A",
         "Rating": "N/A", "Serviceable": "Yes" if reason == "Not Available" else "No",
@@ -266,7 +266,7 @@ def main():
             area = str(row['AREA']).split(',')[0].strip()
             target_localities.append({'locality': area, 'city': city, 'price': row['avg_buy_price']})
 
-    print(f"\n📋 Localities: {len(target_localities)} | Brand: {BRAND} | Est. searches: {len(target_localities)}", flush=True)
+    print(f"\n📋 Localities: {len(target_localities)} | Search terms: {SEARCH_TERMS} | Est. searches: {len(target_localities) * len(SEARCH_TERMS)}", flush=True)
 
     results = []
     done_keys = set()
@@ -277,7 +277,7 @@ def main():
                 df_ex = pd.read_excel(OUTPUT_FILE)
                 results = df_ex.to_dict('records')
                 for r in results:
-                    done_keys.add(f"{r.get('City','')}|{r.get('Locality','')}")
+                    done_keys.add(f"{r.get('City','')}|{r.get('Locality','')}|{r.get('Search Term','')}")
                 print(f"📂 Resuming — {len(results)} records already saved.", flush=True)
             except: pass
         else:
@@ -290,7 +290,7 @@ def main():
         for i, loc in enumerate(target_localities):
             locality, city, price = loc['locality'], loc['city'], loc['price']
 
-            if f"{city}|{locality}" in done_keys:
+            if all(f"{city}|{locality}|{term}" in done_keys for term in SEARCH_TERMS):
                 print(f"\n⏭️  [{i+1}/{total}] SKIP {locality}, {city} (already done)", flush=True)
                 continue
 
@@ -300,22 +300,32 @@ def main():
 
             ok = set_location(driver, locality, city)
             if not ok:
-                results.append(not_available_row(city, locality, "Location Error"))
-                done_keys.add(f"{city}|{locality}")
+                for term in SEARCH_TERMS:
+                    key = f"{city}|{locality}|{term}"
+                    if key not in done_keys:
+                        results.append(not_available_row(city, locality, term, "Location Error"))
+                        done_keys.add(key)
                 continue
 
             if not is_serviceable(driver):
                 print(f"  🚫 NOT SERVICEABLE in {locality}, {city}", flush=True)
-                results.append(not_available_row(city, locality, "Not Serviceable"))
-                done_keys.add(f"{city}|{locality}")
+                for term in SEARCH_TERMS:
+                    key = f"{city}|{locality}|{term}"
+                    if key not in done_keys:
+                        results.append(not_available_row(city, locality, term, "Not Serviceable"))
+                        done_keys.add(key)
             else:
-                print(f"\n  🛒 Searching: {BRAND}", flush=True)
-                prods = scrape_brand(driver, BRAND, locality, city)
-                if not prods:
-                    results.append(not_available_row(city, locality))
-                else:
-                    results.extend(prods)
-                done_keys.add(f"{city}|{locality}")
+                for term in SEARCH_TERMS:
+                    key = f"{city}|{locality}|{term}"
+                    if key in done_keys:
+                        continue
+                    print(f"\n  🛒 Searching: {term}", flush=True)
+                    prods = scrape_brand(driver, term, locality, city)
+                    if not prods:
+                        results.append(not_available_row(city, locality, term))
+                    else:
+                        results.extend(prods)
+                    done_keys.add(key)
 
             try:
                 pd.DataFrame(results).to_excel(OUTPUT_FILE, index=False)
@@ -337,8 +347,6 @@ def main():
         except: pass
 
     print("\n" + "="*65, flush=True)
-    print("  SCRAPING COMPLETE!", flush=True)
-    print("="*65, flush=True)
 
 if __name__ == "__main__":
     main()
