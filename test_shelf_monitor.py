@@ -801,3 +801,52 @@ def test_historical_recurrence_counts_consecutive_displaced_weeks(tmp_path):
     result = sm.historical_recurrence(str(history), "Mumbai", "Bandra",
                                        "GOAT Life Mocha Marvel", "goat_displaced", weeks=3)
     assert result == 2
+
+
+def test_select_watched_competitors_ranks_by_frequency(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    for date in ["2026-07-01", "2026-07-08", "2026-07-15"]:
+        rows = [
+            _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+            _row("Delhi", "CP", 6, "Prustlr Discovery Protein Oats", "449"),
+        ]
+        pd.DataFrame(rows).to_excel(history / f"{date}.xlsx", index=False)
+    # Yoga Bar only appears once
+    pd.DataFrame([_row("Mumbai", "Bandra", 7, "Yoga Bar Golden Oats", "98")]).to_excel(
+        history / "2026-07-22.xlsx", index=False)
+
+    result = sm.select_watched_competitors(str(history), ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"], top_n=2)
+
+    assert result[0] == "Prustlr Discovery Protein Oats"
+    assert "Yoga Bar Golden Oats" in result
+
+
+def test_select_watched_competitors_excludes_goat_skus(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    result = sm.select_watched_competitors(
+        str(history), ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"], top_n=5)
+
+    assert "GOAT Life High Protein Overnight Instant Oats Mocha Marvel" not in result
+    assert result == ["Prustlr Discovery Protein Oats"]
+
+
+def test_select_watched_competitors_respects_top_n(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    pd.DataFrame([
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+        _row("Mumbai", "Bandra", 6, "Yoga Bar Golden Oats", "98"),
+        _row("Mumbai", "Bandra", 7, "Quaker Rolled Oats", "86"),
+        _row("Mumbai", "Bandra", 8, "Saffola Masala Oats", "199"),
+    ]).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    result = sm.select_watched_competitors(str(history), [], top_n=2)
+
+    assert len(result) == 2

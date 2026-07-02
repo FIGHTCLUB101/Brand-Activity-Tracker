@@ -241,6 +241,41 @@ def historical_recurrence(history_folder, city, locality, product, event_type, w
     return count
 
 
+def select_watched_competitors(history_folder, goat_skus, top_n=3):
+    """
+    Returns the top_n non-GOAT product names appearing most frequently
+    across all archived history files (brand-search rows only), for
+    plotting alongside GOAT's own SKUs on the trend chart. Recomputed
+    fresh each run so the watched set adapts as competitors gain or lose
+    shelf presence.
+    """
+    pattern = os.path.join(history_folder, "*.xlsx")
+    files = sorted(glob.glob(pattern))
+    if not files:
+        return []
+
+    goat_sku_pattern = "|".join(re.escape(sku) for sku in goat_skus) if goat_skus else ""
+    counts = {}
+    for fpath in files:
+        try:
+            df = pd.read_excel(fpath)
+        except Exception:
+            continue
+        df_brand = _filter_to_brand_search(df, "history")
+        is_goat_mask = (
+            df_brand["Product Name"].str.contains(goat_sku_pattern, na=False, case=False)
+            if goat_sku_pattern else pd.Series(False, index=df_brand.index)
+        )
+        placeholder_mask = df_brand["Product Name"].isin(
+            ["N/A", "Not Available", "Location Error", "Not Serviceable"])
+        non_goat = df_brand[~is_goat_mask & ~placeholder_mask]
+        for name in non_goat["Product Name"]:
+            counts[name] = counts.get(name, 0) + 1
+
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    return [name for name, _ in ranked[:top_n]]
+
+
 def not_serviceable_localities(df):
     """Returns {(City, Locality)} for rows the scraper marked Not Serviceable."""
     if "Product Name" not in df.columns:
