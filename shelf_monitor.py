@@ -907,12 +907,83 @@ def _generate_alerts_page(changes, history_folder, latest_week, old_date, output
 
 
 def _generate_trends_page(files, goat_skus, history_folder, output_path):
-    # Stub in this task — Task 6 replaces this body with the real trend chart.
-    body_html = """
-<div class="sub">Trends</div>
-<div class="placeholder-note">Trends page — coming in a later task.</div>
+    trend_data = {}   # {label: {week: avg_rank}}
+    weeks = []
+
+    watched_competitors = select_watched_competitors(history_folder, goat_skus, top_n=3)
+    all_tracked = list(goat_skus) + watched_competitors
+
+    for fpath in files:
+        week = os.path.basename(fpath).replace(".xlsx", "")
+        weeks.append(week)
+        try:
+            df = pd.read_excel(fpath)
+        except Exception:
+            logging.exception(f"Failed to read history file for trends page: {fpath}")
+            raise
+        df_brand = _filter_to_brand_search(df, "trends")
+
+        for sku in all_tracked:
+            short = sku.split("Instant Oats")[-1].strip() if "Instant Oats" in sku else sku[:30]
+            trend_data.setdefault(short, {})
+            sku_rows = df_brand[df_brand["Product Name"].str.contains(re.escape(sku), na=False, case=False)]
+            if len(sku_rows) > 0:
+                avg_rank = pd.to_numeric(sku_rows["Rank"], errors="coerce").mean()
+                trend_data[short][week] = round(avg_rank, 2) if not pd.isna(avg_rank) else None
+            else:
+                trend_data[short][week] = None
+
+    colors = ["#e8652a", "#2a7a4b", "#4a90e2", "#d4841a", "#9b59b6", "#e53e3e", "#1abc9c"]
+    datasets = []
+    for i, (label, week_data) in enumerate(trend_data.items()):
+        data_points = [week_data.get(w) for w in weeks]
+        datasets.append({
+            "label": label,
+            "data": data_points,
+            "borderColor": colors[i % len(colors)],
+            "backgroundColor": colors[i % len(colors)] + "22",
+            "tension": 0.3,
+            "fill": False,
+        })
+
+    import json as _json
+    datasets_json = _json.dumps(datasets)
+    weeks_json = _json.dumps(weeks)
+
+    body_html = f"""
+<div class="sub">Rank trends — GOAT Life vs. top {len(watched_competitors)} watched competitors</div>
+<div class="chart-box">
+  <h2>Average Rank by SKU — Weekly Trend</h2>
+  <p class="note">Lower rank number = better position. Rank 1 = top result. Solid GOAT lines vs. dynamically-selected top competitors by shelf-appearance frequency.</p>
+  <div class="chart-container">
+    <canvas id="rankChart"></canvas>
+  </div>
+</div>
+<script>
+const weeks = {weeks_json};
+const datasets = {datasets_json};
+const ctx = document.getElementById("rankChart").getContext("2d");
+new Chart(ctx, {{
+  type: "line",
+  data: {{ labels: weeks, datasets: datasets }},
+  options: {{
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: {{
+      y: {{ reverse: true, min: 1, max: 15, ticks: {{ color: "#888", stepSize: 1 }}, grid: {{ color: "#333" }},
+            title: {{ display: true, text: "Rank (1 = best)", color: "#aaa" }} }},
+      x: {{ ticks: {{ color: "#888" }}, grid: {{ color: "#333" }} }}
+    }},
+    plugins: {{
+      legend: {{ labels: {{ color: "#ccc" }} }},
+      tooltip: {{ callbacks: {{ label: function(ctx) {{ return ctx.dataset.label + ": Rank " + ctx.parsed.y; }} }} }}
+    }}
+  }}
+}});
+</script>
 """
-    html = _dashboard_page_shell("Trends", "Trends", body_html)
+    extra_head = '<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>'
+    html = _dashboard_page_shell("Trends", "Trends", body_html, extra_head=extra_head)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)
 

@@ -285,6 +285,53 @@ def test_dashboard_sku_matching_does_not_misattribute_unrelated_products(tmp_pat
     assert trends_path.exists()
 
 
+def test_trends_page_includes_goat_and_competitor_lines(tmp_path):
+    history = tmp_path / "hist"
+    history.mkdir()
+    rows = [
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Mocha Marvel", "119"),
+        _row("Mumbai", "Bandra", 5, "Prustlr Discovery Protein Oats", "449"),
+    ]
+    pd.DataFrame(rows).to_excel(history / "2026-07-01.xlsx", index=False)
+
+    files = [str(history / "2026-07-01.xlsx")]
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Mocha Marvel"]
+    output_path = str(tmp_path / "trends.html")
+
+    sm._generate_trends_page(files, goat_skus, str(history), output_path)
+
+    html = open(output_path, encoding="utf-8").read()
+    assert "Mocha Marvel" in html
+    assert "Prustlr Discovery Protein Oats" in html
+    assert "navbar" in html
+
+
+def test_trends_page_sku_matching_does_not_misattribute_unrelated_products(tmp_path):
+    # Real chart-data assertion, reinstated here now that the Trends page
+    # actually builds a chart (Task 4 temporarily weakened the equivalent
+    # pre-existing test to a file-existence check, since at that point the
+    # Trends page was still a stub — this is the strict version restored
+    # against the real page).
+    history = tmp_path / "hist"
+    history.mkdir()
+    df = pd.DataFrame([
+        _row("Mumbai", "Bandra", 1, "GOAT Life High Protein Overnight Instant Oats Almond Kulfi", "119"),
+        # Unrelated competitor product containing the word "Kulfi" — must NOT be
+        # folded into the GOAT Life "Almond Kulfi" trend line under the fix.
+        _row("Mumbai", "Andheri", 9, "Rasna Kulfi Flavour Drink Mix", "45"),
+    ])
+    df.to_excel(history / "2026-07-01.xlsx", index=False)
+
+    dashboard_path = tmp_path / "dash.html"
+    goat_skus = ["GOAT Life High Protein Overnight Instant Oats Almond Kulfi"]
+    sm.generate_dashboard(str(history), goat_skus, str(dashboard_path))
+
+    trends_html = (dashboard_path.parent / "shelf_dashboard_trends.html").read_text(encoding="utf-8")
+    # The average rank for "Almond Kulfi" should be exactly 1 (only the GOAT
+    # product), not averaged with the unrelated rank-9 "Kulfi" drink mix.
+    assert '"data":[1.0]' in trends_html.replace(" ", "")
+
+
 def test_dashboard_rank1_card_counts_any_goat_sku(tmp_path):
     history = tmp_path / "hist"
     history.mkdir()
